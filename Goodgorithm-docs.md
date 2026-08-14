@@ -1,9 +1,0 @@
-Goodgorithm is an open-source, free-forever, ad-free algorithmic feed of positive/uplifting public social posts. This wiki is the public documentation for the project — what it is, how it decides what to show you, and what it deliberately excludes.
-
-- **[Mission](Mission)** — what Goodgorithm is for, and the three non-negotiable constraints every feature gets checked against.
-- **[Algorithm](Algorithm)** — a step-by-step walkthrough of exactly what happens to a post between ingestion and the ranked feed.
-- **[Content Policy](Content-Policy)** — what gets excluded from the feed, and why.
-- **[Infrastructure](Infrastructure)** — the hosting/tooling stack behind the pipeline, and why each piece was chosen.
-
-For code, issues, and contributing, see the [GitHub repo](https://github.com/goodgorithm/goodgorithm). If you're looking for quick answers rather than the full picture, the app itself has an in-app FAQ page.
-
