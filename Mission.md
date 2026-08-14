@@ -1,3 +1,5 @@
+# Our mission
+
 ## It's not the humans. It's the algorithm.
 
 Good news isn't rare. Kindness, discovery, recovery, craft, community — it's being posted right now, on the same platforms as everything else. It doesn't reach you because the algorithms deciding what you see aren't optimizing for it. They're optimizing for what keeps you scrolling, and outrage keeps you scrolling better than a story about a stranger returning a lost wallet.
