@@ -36,7 +36,9 @@ If you spot spam, a bot, or off-topic promotional content that made it into the 
 
 ### Non-English content
 
-Goodgorithm is meant to be English-only — every downstream model (topicality, sentiment, category taxonomy) is English-only, so anything else isn't just off-mission, it's actively mis-scored. We first ask each source whether it already knows the post's language (Bluesky's self-reported tag, Mastodon's own server-side detection); if a post is tagged as anything other than English, it's excluded before ingestion even completes.
+Goodgorithm is English-only, and other languages are out of scope for now — not a value judgment on non-English content, a sustainability constraint on this project specifically. Every downstream model (topicality, sentiment, category taxonomy) is trained and tuned on English text; supporting another language properly means retraining and re-validating that whole pipeline for it, not flipping a switch, and that's real, ongoing work this project doesn't have the capacity for today. We'd genuinely like to support more languages eventually, but we'd rather be honest that it's not sustainable right now than fake partial support by running non-English text through English-tuned models and calling it good enough.
+
+We first ask each source whether it already knows the post's language (Bluesky's self-reported tag, Mastodon's own server-side detection); if a post is tagged as anything other than English, it's excluded before ingestion even completes.
 
 That tag isn't always present. When it's missing entirely, we check the text itself with a small, local language-identification model rather than assuming "no tag" means English — that assumption turned out to be wrong often enough in practice to matter, not just a rare edge case. Same rule as everything else on this page: this only ever excludes, and only when the model is genuinely confident; an inconclusive read on short or ambiguous text is treated as "not enough signal to exclude," not "assume non-English."
 
