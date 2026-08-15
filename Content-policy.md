@@ -42,6 +42,8 @@ We first ask each source whether it already knows the post's language (Bluesky's
 
 That tag isn't always present. When it's missing entirely, we check the text itself with a small, local language-identification model rather than assuming "no tag" means English — that assumption turned out to be wrong often enough in practice to matter, not just a rare edge case. Same rule as everything else on this page: this only ever excludes, and only when the model is genuinely confident; an inconclusive read on short or ambiguous text is treated as "not enough signal to exclude," not "assume non-English."
 
+We also run that same check on every Mastodon post regardless of what its tag says, since we found real cases of Mastodon's server-reported language being wrong — an automated posting tool defaulting to "English" regardless of the actual content, for one. We don't do the same for Bluesky's self-reported tag: there, the tag is something a real person's own app set for them, not a server guess, and re-checking it caused more harm than good in testing (short, casual English posts occasionally misread as another language) — so we trust it as-is.
+
 ### What we never use to make these calls
 
 Consistent with the values on the [Mission](Mission) page: none of the above ever reads likes, reposts, replies, or follower counts, and none of it runs through an LLM. The bot/spam filter is purely behavioral — how often an account posts, whether it's reposting near-duplicate content, and patterns in the text itself — not account metadata like follower or following counts. Every check here can only exclude a post, never boost it. If any of this ever looked like it was being used as a backdoor engagement signal, that would be a bug, not a feature.
