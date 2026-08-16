@@ -8,6 +8,8 @@ This page is filled in module by module as each one goes through the [refactor p
 
 ## `ingestion/`
 
+Every numeric var below is parsed through a shared `parseNumberEnv` helper: an unset var falls back to its default, but a var that's set to something non-numeric (or left blank) throws at startup rather than silently becoming `NaN`/`0`. A typo in Railway will fail the deploy's health check immediately instead of misbehaving in a hard-to-diagnose way at runtime.
+
 ### `DATABASE_URL` (required)
 
 Postgres connection string. Ingestion can't start without it — checked at boot, before any connection is opened.
