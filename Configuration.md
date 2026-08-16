@@ -118,6 +118,14 @@ How often `network_detector.detect_clusters()` runs — a full-table aggregate o
 
 `content_filter.py`'s own copy of the env var documented in full under `ingestion/` above — same name, independently read here for the self-applied-label check (not the moderation-stream check `ingestion/` does). Set it in both services to keep them in sync; Railway won't do that automatically.
 
+### Context dependency
+
+See the [Pipeline Internals](Pipeline-Internals#context_dependencypy) page's `context_dependency.py` section for the full per-platform policy reasoning.
+
+#### `CONTEXT_DEPENDENCY_BLUESKY_DEVALUE_MULTIPLIER` (optional, default `0.4`)
+
+The `base_score` multiplier applied to a Bluesky reply to a different author, instead of excluding it outright the way Mastodon's equivalent context-dependent posts are.
+
 ### Data retention
 
 #### `RETENTION_HOURS` (optional, default `24`)
