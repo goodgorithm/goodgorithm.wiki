@@ -1,0 +1,34 @@
+# Bot filter
+
+Content-derived bot/spam heuristics only — posting velocity, self-duplication (via dedup cluster membership), lexical spam patterns, and template repetition. Never reads likes/reposts/replies/follower counts. Defensive-only: produces a filter flag (`is_bot`), never a ranking boost — see the [Content Policy](Content-Policy) page for the policy this enforces. Implementation lives in `processing/src/pipeline_stages/bot_filter.py`.
+
+## Scoring
+
+Four independent components, combined by weight (velocity 30%, self-duplication 25%, lexical 20%, template 25%) into one `bot_score`; `BOT_SCORE_THRESHOLD` (0.5) flags a post as bot-like. Velocity alone, even fully maxed out, can never cross that threshold by itself (weight 0.3 < threshold 0.5) — a genuinely active person posting a lot during breaking news shouldn't get caught by that signal alone.
+
+## Lexical spam patterns
+
+Link density, hashtag density, and ALL-CAPS ratio, each independently capped, then the *max* of the three used rather than the average — one loud signal is enough on its own; a post that's clean except for heavy link-stuffing still reads as spam. URL matching also catches bare `www.`-prefixed links with no scheme, not just `http(s)://` — a real promotional post's links, written as `www.amazon.com/dp/...`, scored zero density and slipped through before this was added. Deliberately *not* extended to fully-bare domains with no `www.`/scheme prefix at all (`amazon.com/xyz`) — that needs a TLD allowlist to avoid false positives on ordinary prose ("e.g.", "Mr. Smith"), a separate, larger piece of work.
+
+## Template repetition
+
+Catches a fixed template wrapped around long variable content (e.g. "Now playing on X: SONG by ARTIST! Tune in now: URL") that dedup's whole-text MinHash/Jaccard is blind to — a short fixed template diluted by a long variable middle never crosses [Deduplication](Deduplication)'s Jaccard threshold. The "skeleton" is the first `TEMPLATE_PREFIX_WORDS` and last `TEMPLATE_SUFFIX_WORDS` words of the normalized text, keyed per-author — two different accounts happening to reduce to a similar skeleton is fine, never a correctness risk, since the counter is keyed by `(author_id, skeleton)`.
+
+The window is currently 3 words / 2 words — narrowed from an original 4/3 after a real templated-radio-bot account was found to rotate across several differently-branded "stations," each with its own emoji landing on word 4 and its own genre hashtag in the last 3 words under the wider window, splitting one account's repeat count across several skeletons instead of accumulating in one. The narrower window unifies all of that account's stations into a single skeleton, confirmed directly against the real text.
+
+## Redis state and TTLs
+
+All three pieces of state — velocity, self-duplication cluster membership, template-repeat counts — are ephemeral, TTL'd Upstash keys; Postgres holds the durable `is_bot`/`bot_score` result. Two different TTL *shapes* are deliberately in play, not one:
+
+- **Fixed window** (velocity, self-duplication): TTL is set once, on the key's first write in a window, and never refreshed after (`EXPIRE ... NX`). This matters specifically for the self-duplication cluster-membership set, which *grows* with each new author added to it — without NX, a sustained coordinated bot wave (many distinct authors reposting into one cluster, exactly the pattern this check exists to catch) would keep pushing the TTL forward on every new member and could grow that set unbounded, instead of clearing on a fixed 24-hour window.
+- **Rolling window** (template repetition): TTL is refreshed on every hit — deliberately *not* the NX pattern above. This key is a single fixed-size integer counter, not a growing set, so refreshing its own TTL carries none of the unbounded-growth risk NX exists to prevent here; "has this author established a durable pattern" should keep counting as long as the behavior continues, only decaying once they've genuinely stopped for a full day. A fixed NX-only TTL was tried first and found to actively cause the problem it was meant to solve: several genuinely continuous bots' counters all expired on the same 24-hour clock from their first post-deploy hit and reset to zero simultaneously, cycling them through a permanent "ramping back up" phase instead of ever settling above the threshold for good.
+
+Redis keys hash the template skeleton (SHA-1) rather than embedding the raw skeleton text — bounded key length, same reasoning as [Deduplication](Deduplication)'s `band_hashes` and `topicality.py`'s `ENTITY_KEY_MAX_LEN` (see [Configuration](Configuration) for the Redis-capacity guard these all coordinate with).
+
+## Redis round-trips
+
+Each of the three Redis-backed checks batches its own read/write pair into a single pipelined call (`pipe.exec()`), the same pattern [Deduplication](Deduplication) and `topicality.py` use — three round trips per scored post, not up to six. Originally unbatched; every `incr`/`expire`/`sadd` was its own separate HTTP round trip to Upstash, a real cost at `PROCESSING_BATCH_SIZE` volume given Upstash's per-request latency and billing.
+
+## How this evolves
+
+This page describes `bot_filter.py` as it actually reads today, not a permanent contract — thresholds and detection signals will keep shifting as real spam patterns are found. If this page and the code ever disagree, trust the code, and tell us — that means this page is stale.

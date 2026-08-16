@@ -1,0 +1,70 @@
+# Deduplication
+
+Runs first in the processing cycle, catching near-duplicate posts (crossposts, syndicated stories, templated bot content) before they'd otherwise dilute the feed or get scored twice. Implementation lives in `processing/src/pipeline_stages/dedup.py`. This page explains the algorithm itself in some depth — MinHash and LSH aren't as universally familiar as, say, a hash table, so this isn't just an API reference.
+
+## The problem
+
+Comparing every incoming post against every other recently-seen post, pair by pair, is O(n²) — thousands of posts a cycle means millions of comparisons, each itself real work. This project needs something that scales roughly linearly instead.
+
+## Similarity, defined as shingle overlap
+
+Two crossposts of the same story are rarely byte-identical — an added hashtag, an appended link, a different signoff, an emoji. Treating a post's text as a *set* of overlapping word chunks ("shingles" — `DEDUP_SHINGLE_SIZE` consecutive words, 4 by default) rather than as an exact string catches this: two texts sharing most of their shingles are very likely saying the same thing, even with minor edge differences. Similarity between two shingle sets is measured as **Jaccard similarity** — the size of their intersection divided by the size of their union. 1.0 means identical shingle sets; 0.0 means no overlap.
+
+## MinHash: approximating Jaccard with a small, fixed-size signature
+
+Computing exact Jaccard similarity for one pair of shingle sets is cheap. Computing it for every pair among thousands of posts is not — and the shingle sets themselves can each have dozens of members, making even one comparison non-trivial. **MinHash** sidesteps this by approximating Jaccard similarity with a small, fixed-size "signature" per document that's cheap to compare, regardless of how large the underlying set was:
+
+1. Take `DEDUP_NUM_PERM` different hash functions (128 by default).
+2. For each hash function, hash every shingle in the document and keep only the *minimum* resulting value.
+3. The result — one minimum value per hash function — is a signature of exactly `DEDUP_NUM_PERM` numbers, no matter how many shingles the document actually had.
+
+The property that makes this work: **the probability that two documents' MinHash signatures agree at any given position is exactly equal to the Jaccard similarity of their underlying shingle sets.** So counting matching positions between two fixed-size signatures gives an unbiased estimate of set similarity, without ever comparing the original sets directly.
+
+## LSH: turning "compare against everyone" into "look up a bucket"
+
+A 128-number signature is much cheaper to compare than a full shingle set, but comparing every new post's signature against every *other* post's signature is still one comparison per pair — still O(n²), just with a smaller constant. **Locality-Sensitive Hashing (LSH)** fixes this the same way a hash table turns "search every element" into "look up the right bucket":
+
+- Split each signature into `DEDUP_NUM_BANDS` bands (16 by default) of `ROWS_PER_BAND` consecutive signature values each. `ROWS_PER_BAND` is *derived* — `DEDUP_NUM_PERM / DEDUP_NUM_BANDS` (8, with the current defaults) — not an independent setting; see below for why it's the number that actually matters.
+- Hash each band's values together, and store the post's ID in a Redis set keyed by `{band index}:{band hash}`.
+- Two posts only become *candidates* for a real comparison if they land in the same band-hash bucket for at least one band.
+
+This is what makes `find_candidates` a handful of Redis `SMEMBERS` lookups instead of a scan over every recently-seen post — and why LSH banding is a *candidate filter*, not the final decision.
+
+### Why `ROWS_PER_BAND` matters more than `DEDUP_NUM_BANDS` alone
+
+For two signatures with true similarity `s`, the probability that a specific band's *entire* row range matches is `s ^ ROWS_PER_BAND` (each row matches independently with probability `s`). The probability they become candidates via *at least one* of `DEDUP_NUM_BANDS` bands is:
+
+```
+1 - (1 - s^ROWS_PER_BAND) ^ DEDUP_NUM_BANDS
+```
+
+This is an S-shaped curve in `s` — and `ROWS_PER_BAND` controls how *sharp* that curve is, exponentially, since `s^ROWS_PER_BAND` decays exponentially in `ROWS_PER_BAND` for any `s < 1`. A smaller `ROWS_PER_BAND` makes candidacy easier to trigger (looser — catches more true near-duplicates, but produces more false candidates that the exact Jaccard check below has to filter back out); a larger `ROWS_PER_BAND` makes it stricter (fewer false candidates, but a real near-duplicate pair can more easily match on zero bands and never get compared at all). Because `DEDUP_NUM_PERM` and `DEDUP_NUM_BANDS` together fully determine `ROWS_PER_BAND`, and `ROWS_PER_BAND` is what actually governs this sensitivity, changing `DEDUP_NUM_BANDS` alone (with `DEDUP_NUM_PERM` fixed) has a much larger effect on real-world recall than the band count by itself would suggest.
+
+## From candidate to confirmed duplicate
+
+LSH banding only narrows down *candidates*. The actual decision uses the full MinHash-estimated Jaccard similarity against `DEDUP_JACCARD_THRESHOLD` (0.7 by default) — this is the precision gate; LSH is purely the scaling mechanism that gets a manageable candidate set cheaply. The first post seen for a given piece of content is canonical; later confirmed matches join its cluster as non-canonical. Only canonical posts are eligible for ranking (see the [Algorithm](Algorithm) page).
+
+## Parameters
+
+All five below are environment-configurable; the defaults are an empirically-validated configuration (they correctly catch a real near-duplicate pair at 0.773 Jaccard that a coarser `ROWS_PER_BAND` misses). **Treat any change as unvalidated until re-checked against real near-duplicate pairs** — the same caution the [Configuration](Configuration) page gives `BLUESKY_SAMPLE_RATE`.
+
+- **`DEDUP_NUM_PERM`** (default `128`) — MinHash signature length. More permutations means a more accurate Jaccard estimate, at the cost of a bigger signature (more Redis bytes, more CPU per post), and it constrains which `DEDUP_NUM_BANDS` values are valid (see below).
+- **`DEDUP_NUM_BANDS`** (default `16`) — how many LSH bands the signature splits into. Must evenly divide `DEDUP_NUM_PERM` — validated at startup, raising immediately rather than silently dropping the signature's leftover rows from banding if it doesn't. `ROWS_PER_BAND` (derived, currently 8) is the number that actually governs match sensitivity — see above.
+- **`DEDUP_SHINGLE_SIZE`** (default `4`) — the word-window size shingles are built from. Smaller catches shorter near-duplicate overlaps but produces noisier, less-distinctive shingles; larger is more distinctive but can miss near-duplicates whose only differences fall within a single shingle's width.
+- **`DEDUP_JACCARD_THRESHOLD`** (default `0.7`) — the confirmation threshold applied to the full MinHash-estimated Jaccard, once LSH has already produced a candidate.
+- **`DEDUP_BAND_TTL_SECONDS`** (default `86400` = 24h) — how long LSH band membership, MinHash signatures, and cluster mappings live in Redis. Matches `processing/`'s data-retention window *by convention*, not by a shared constant — no point deduplicating against a post whose row is already gone from Postgres. This isn't just a tidiness concern: if this value ever ends up *shorter* than actual retention, a still-live post could silently lose its dedup eligibility before it's actually deleted, letting a real near-duplicate back into the feed uncaught. Keep the two in sync if you change either.
+
+## Redis state
+
+Three key patterns, all TTL'd:
+- `lsh:band:{band}:{hash}` — a Redis SET of post IDs sharing that band's hash, the candidate-lookup structure.
+- `mh:{post_id}` — the post's serialized MinHash signature, base64 of the raw `uint32` bytes rather than a comma-separated decimal string (roughly half the size — this is the largest single per-key payload written on every processed post; see the [Configuration](Configuration) page's Redis capacity section).
+- `dedup:cluster:{post_id}` — which cluster this post belongs to.
+
+Every write in `record()` uses `EXPIRE ... NX` (only sets a TTL on a key's first write), not a rolling TTL — the same fixed-window reasoning as [Bot Filter](Bot-Filter)'s self-duplication set: a "hot" band that keeps gaining new members (a widely-copied post or meme) shouldn't have its TTL pushed forward indefinitely.
+
+`deserialize_minhash` treats any signature that isn't decodable, or isn't exactly `DEDUP_NUM_PERM * 4` bytes, as "no usable signature" rather than raising — the template this project uses for a Redis-stored binary format changing across a deploy (an old-format or wrong-length signature naturally ages out within `DEDUP_BAND_TTL_SECONDS` of the change), so one stale candidate can't crash the whole cycle.
+
+## How this evolves
+
+This page describes the dedup algorithm and its tuning as it actually reads today. If this page and the code ever disagree, trust the code, and tell us — that means this page is stale.
