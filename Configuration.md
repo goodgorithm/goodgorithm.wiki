@@ -30,9 +30,9 @@ Widen the gap between these (or raise the base) if reconnect attempts are ever h
 
 ### `BLUESKY_ADULT_LABEL_VALUES` (optional, default `porn,sexual,graphic-media,nudity`)
 
-Comma-separated override for which Bluesky global label values `blueskyLabels.ts` treats as adult content (see the [Bluesky Protocol](Bluesky-Protocol) page's Moderation labels section). Lets ops react to a new Bluesky label value without a redeploy.
+Comma-separated override for which Bluesky global label values count as adult content (see the [Bluesky Protocol](Bluesky-Protocol) page's Moderation labels section). Lets ops react to a new Bluesky label value without a redeploy.
 
-`processing/src/pipeline_stages/content_filter.py` hand-mirrors this same set for a separate check (self-applied labels on the post record itself, not the moderation-service stream) and has no way to read this env var — if you change this from its default, update that file's `ADULT_LABEL_VALUES` to match by hand.
+Read independently by two services checking two different things — `ingestion/`'s `blueskyLabels.ts` (moderation-service-applied labels, from the label stream) and `processing/`'s `content_filter.py` (self-applied labels, embedded directly in the post record) — same env var name in both, each with its own `config`/`process.env` read and its own default. Railway doesn't share env vars across services, so a non-default value needs setting in *both* services' variables to keep them in sync — same name, but not automatically linked.
 
 ### `BLUESKY_BOT_LABEL_VALUE` (optional, default `bot`)
 

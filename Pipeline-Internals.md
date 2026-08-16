@@ -101,7 +101,7 @@ Three independent hard-exclude checks, combined by `is_content_excluded` — che
 Two different exclusion vocabularies, deliberately not unified into one:
 
 - **`suppressed_terms`** — a moderator-curated Postgres table, loaded fresh once per processing cycle (`db.fetch_suppressed_terms()`), not a module constant. A moderator can add or remove a term without a code change or redeploy. Checked against post-body hashtags (`has_excluded_hashtag`) and Mastodon's `spoiler_text` field (`has_excluded_spoiler_text`).
-- **`ADULT_LABEL_VALUES`** — Bluesky's own fixed moderation-service label vocabulary (`com.atproto.label.defs`), not something a moderator curates. Hand-mirrored in `ingestion/src/blueskyLabels.ts` — see the [Bluesky Protocol](Bluesky-Protocol) page's Moderation labels section, and the [Configuration](Configuration) page's `BLUESKY_ADULT_LABEL_VALUES` entry for the drift risk that duplication carries.
+- **`ADULT_LABEL_VALUES`** — Bluesky's own global label vocabulary (`com.atproto.label.defs`), not something a moderator curates. Sourced from `config.BLUESKY_ADULT_LABEL_VALUES` — the same env var name `ingestion/`'s `blueskyLabels.ts` reads, own copy, not automatically kept in sync (Railway doesn't share env vars across services). See the [Bluesky Protocol](Bluesky-Protocol) page's Moderation labels section and the [Configuration](Configuration) page's `BLUESKY_ADULT_LABEL_VALUES` entry.
 
 ### Hashtag vs. spoiler-text matching
 
