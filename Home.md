@@ -12,6 +12,7 @@ For code, issues, and contributing, see the [GitHub repo](https://github.com/goo
 ## Dev
 
 - **[Pipeline Internals](Pipeline-Internals)** — a deeper, implementation-level companion to the Algorithm page: the actual function-by-function structure of `processing/`'s pipeline, for anyone about to modify it.
+- **[API Internals](API-Internals)** — the same, for `api/`: how a raw DB row becomes `/feed`'s response, starting with `attachments.ts`'s Bluesky/Mastodon embed parsing.
 - **[Deduplication](Deduplication)** — how near-duplicate detection actually works (MinHash, LSH banding, Jaccard confirmation), explained from scratch, plus every tuning parameter.
 - **[Bot Filter](Bot-Filter)** — the four bot/spam signals, their weights, and the Redis state behind them.
 - **[Topicality](Topicality)** — how TF-IDF salience and entity-burst detection combine to score newsworthiness, explained from scratch, plus every tuning parameter.
