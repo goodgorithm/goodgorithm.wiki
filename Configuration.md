@@ -73,3 +73,7 @@ How often `refresh_rankings()` re-runs MMR ranking over the eligible window, thr
 ### `NETWORK_DETECTION_INTERVAL_SECONDS` (optional, default `3600`)
 
 How often `network_detector.detect_clusters()` runs — a full-table aggregate over `raw_posts` looking for coordinated-bot-network patterns (see the [Content Policy](Content-Policy) page's spam/bots section). Structurally heavier than a normal cycle, and looking for a slow-forming pattern rather than something needing near-real-time freshness — throttled far less frequently than ranking refresh above.
+
+### `REDIS_GUARD_INTERVAL_SECONDS` (optional, default `30`)
+
+How often the main loop checks Redis's own reported usage and proactively clears expendable data if it's crossed the capacity threshold (`redis_guard.enforce`, see `REDIS_MAX_BYTES` above). Originally ran on every loop iteration — as often as every `PROCESSING_BACKLOG_BUFFER_SECONDS` under a real backlog — before being throttled the same way as `REFRESH_RANKINGS_INTERVAL_SECONDS`: Redis usage is driven by steady write volume from dedup/bot-filter/topicality, not something that can spike meaningfully within a few seconds, so checking on every single iteration bought no real safety margin over checking every 30s, just extra Upstash request volume.
