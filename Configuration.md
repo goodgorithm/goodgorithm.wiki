@@ -143,3 +143,27 @@ The confirmation threshold applied to a full MinHash-estimated Jaccard similarit
 #### `DEDUP_BAND_TTL_SECONDS` (optional, default `86400` = 24h)
 
 How long dedup's Redis state (LSH bands, signatures, cluster mappings) lives. Must be at least `RETENTION_HOURS` in seconds — checked at startup, not just a "keep them in sync" convention — since a value *shorter* than actual retention would let a still-live post silently lose its dedup eligibility before it's deleted, a real correctness risk, not just a tidiness one.
+
+### Topicality
+
+See the [Topicality](Topicality) page for the algorithm itself and the full reasoning behind each of these — this is a quick-reference summary only. **Treat any non-default value as unvalidated** until re-checked against a real production sample.
+
+#### `TOPICALITY_TFIDF_TOP_K` (optional, default `3`)
+
+How many of a post's top TF-IDF-weighted terms are averaged for its salience score. Must be at least 1 (validated at startup).
+
+#### `TOPICALITY_LENGTH_NORM_ALPHA` (optional, default `0.3`)
+
+Exponent that discounts a post's raw TF-IDF salience by its distinct-term count, correcting a structural length bias (see the [Topicality](Topicality) page).
+
+#### `TOPICALITY_BURST_THRESHOLD` / `TOPICALITY_BURST_BOOST_WEIGHT` / `TOPICALITY_BURST_TTL_SECONDS` (optional, default `5` / `1.0` / `10800`)
+
+How many mentions within the burst window count as "fully bursting" (must be at least 1 — validated at startup, it's used as a divisor), how much a fully-bursting entity boosts a post's score, and how long the burst window itself is.
+
+#### `TOPICALITY_ENTITY_KEY_MAX_LEN` (optional, default `100`)
+
+Redis key truncation length for entity names — spaCy NER can produce long multi-word entity strings with no length bound otherwise.
+
+#### `TOPICALITY_RELEVANT_ENTITY_LABELS` (optional, default `PERSON,ORG,GPE,LOC,FAC,EVENT,NORP,WORK_OF_ART`)
+
+Comma-separated spaCy entity labels treated as topic-relevant, excluding calendar/quantity-flavored ones (`DATE`, `CARDINAL`, `MONEY`, etc.).
