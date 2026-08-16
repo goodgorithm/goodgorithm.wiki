@@ -126,6 +126,22 @@ See the [Pipeline Internals](Pipeline-Internals#quote_resolverpy) page's `quote_
 
 Per-batch HTTP timeout for calls to Bluesky's public AppView (`getPosts`). `APPVIEW_BASE` and `GET_POSTS_MAX_URIS` are deliberately not env vars — the former is Bluesky's own canonical AppView URL, the latter is `getPosts`' documented max URIs per call; neither is something this project chooses.
 
+### Thumbnail resolution
+
+See the [Thumbnail Resolution](Thumbnail-Resolution) page for the SSRF-defense mechanics and full reasoning. **Treat any non-default value as unvalidated.**
+
+#### `THUMBNAIL_RESOLVER_REQUEST_TIMEOUT_SECONDS` (optional, default `10`)
+
+Per-request HTTP timeout for fetching a linked page.
+
+#### `THUMBNAIL_RESOLVER_MAX_REDIRECTS` (optional, default `3`)
+
+How many redirect hops `_fetch_html` will follow — each hop is re-validated against the SSRF safe-URL check before being followed.
+
+#### `THUMBNAIL_RESOLVER_MAX_RESPONSE_BYTES` (optional, default `2097152` = 2MB)
+
+How much of a page's body is read looking for `og:image`/`twitter:image` meta tags.
+
 ### Context dependency
 
 See the [Pipeline Internals](Pipeline-Internals#context_dependencypy) page's `context_dependency.py` section for the full per-platform policy reasoning.
