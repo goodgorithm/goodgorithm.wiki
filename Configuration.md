@@ -32,7 +32,7 @@ Widen the gap between these (or raise the base) if reconnect attempts are ever h
 
 Comma-separated override for which Bluesky global label values `blueskyLabels.ts` treats as adult content (see the [Bluesky Protocol](Bluesky-Protocol) page's Moderation labels section). Lets ops react to a new Bluesky label value without a redeploy.
 
-`processing/src/content_filter.py` hand-mirrors this same set for a separate check (self-applied labels on the post record itself, not the moderation-service stream) and has no way to read this env var — if you change this from its default, update that file's `ADULT_LABEL_VALUES` to match by hand.
+`processing/src/pipeline_stages/content_filter.py` hand-mirrors this same set for a separate check (self-applied labels on the post record itself, not the moderation-service stream) and has no way to read this env var — if you change this from its default, update that file's `ADULT_LABEL_VALUES` to match by hand.
 
 ### `BLUESKY_BOT_LABEL_VALUE` (optional, default `bot`)
 
@@ -40,7 +40,7 @@ Override for which Bluesky global label value `blueskyLabels.ts` treats as "this
 
 ### `DISABLE_LABEL_FILTER` (optional, unset = enabled)
 
-Kill switch for `blueskyLabels.ts`'s connection to Bluesky's moderation-label stream only — set to any value to disable it without touching the primary Jetstream/Mastodon ingestion paths. Useful if that specific connection starts misbehaving in production and needs to be turned off without a full redeploy. Does not affect the hashtag/self-label/spoiler-text hard-excludes in `processing/src/content_filter.py`, which run independently.
+Kill switch for `blueskyLabels.ts`'s connection to Bluesky's moderation-label stream only — set to any value to disable it without touching the primary Jetstream/Mastodon ingestion paths. Useful if that specific connection starts misbehaving in production and needs to be turned off without a full redeploy. Does not affect the hashtag/self-label/spoiler-text hard-excludes in `processing/src/pipeline_stages/content_filter.py`, which run independently.
 
 ### `MASTODON_INSTANCES` (optional, default the current 8-instance list)
 

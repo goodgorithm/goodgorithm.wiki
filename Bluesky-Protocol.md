@@ -4,7 +4,7 @@ A working reference for the AT Protocol / Bluesky concepts this codebase actuall
 
 ## AT-URI (`at://...`)
 
-Bluesky's identifier scheme for referencing a record or a repo (account): `at://<authority>/<collection>/<rkey>` for a record, or a bare `at://<authority>` for the account itself. `<authority>` is a DID or handle. Used to parse post/account references out of moderation labels (`ingestion/src/blueskyLabels.ts`) and reply/quote targets (`processing/src/context_dependency.py`, `quote_resolver.py`).
+Bluesky's identifier scheme for referencing a record or a repo (account): `at://<authority>/<collection>/<rkey>` for a record, or a bare `at://<authority>` for the account itself. `<authority>` is a DID or handle. Used to parse post/account references out of moderation labels (`ingestion/src/blueskyLabels.ts`) and reply/quote targets (`processing/src/pipeline_stages/context_dependency.py`, `quote_resolver.py`).
 
 Spec: https://atproto.com/specs/at-uri-scheme
 

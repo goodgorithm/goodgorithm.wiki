@@ -1,6 +1,6 @@
 # Content policy
 
-What gets excluded from the feed, and why. Distinct from the [Mission](Mission) page (the values behind the project) and from the filter code itself (`processing/src/content_filter.py`, `processing/src/bot_filter.py`, `ingestion/src/blueskyLabels.ts`) — this is the policy a reader should be able to check the code against, not a restatement of the code.
+What gets excluded from the feed, and why. Distinct from the [Mission](Mission) page (the values behind the project) and from the filter code itself (`processing/src/pipeline_stages/content_filter.py`, `processing/src/pipeline_stages/bot_filter.py`, `ingestion/src/blueskyLabels.ts`) — this is the policy a reader should be able to check the code against, not a restatement of the code.
 
 ## What we exclude, and why
 
