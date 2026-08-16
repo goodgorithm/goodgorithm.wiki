@@ -82,6 +82,18 @@ The canonical shapes `api/`'s HTTP responses actually return — every route/par
 
 `CATEGORIES` is hand-duplicated in three independently-deployable places (`processing/src/pipeline_stages/taxonomy.py`, this file, and `web/`'s generated mirror of it) — see CLAUDE.md's Category taxonomy section for why there's no DB `CHECK` constraint tying them together. The practical effect for this file specifically: `Category` is a TypeScript union of the current 8 values, but nothing stops `processed_posts.category` from holding a value outside that set (a new category `processing/` starts writing before `api/`'s copy of `CATEGORIES` is updated, for instance) — such a row still flows straight through an unfiltered `/feed` response with no crash, since there's no output-side schema check. It only becomes visible as an error when that value is used in a `?category=` *filter* — `feedQuerySchema`'s AJV `enum` (see [feed.ts](API-Internals#routesfeedts)) correctly 400s a category it doesn't recognize yet.
 
+## `pagination.ts`
+
+`Cursor` (`{ rank_score, id }`) round-trips through `encodeCursor`/`decodeCursor` as base64url-encoded JSON — opaque to the client, but not encrypted or signed; it's a convenience encoding, not a security boundary (a client could decode and inspect it, which is fine, there's nothing sensitive in a `rank_score`/`id` pair). `decodeCursor` validates the decoded shape field-by-field (`rank_score` is a number, `id` is a string) before returning it, throwing a single generic `"invalid cursor"` for every failure mode — malformed base64, invalid JSON, or valid JSON in the wrong shape all collapse to the same error, which `routes/feed.ts` turns into one `400` response without needing to distinguish which way the cursor was bad.
+
+## `permalink.ts`
+
+`buildBlueskyPostUrl` (did+rkey → `bsky.app` URL) is factored out and shared by `buildPermalink` here and `attachments.ts`'s quote-link parsing — both need to turn a Bluesky identifier pair into the same permalink shape, just sourced from different fields (`source_id` vs. a quote embed's `at://` URI). `buildPermalink` itself branches on platform for a structural reason, not a stylistic one: Bluesky's Jetstream firehose carries no profile/permalink data at all, but a working `bsky.app` URL is fully constructible client-side from the DID + rkey already present in `source_id`; Mastodon's `raw_json` already contains the real permalink straight from that instance's API, so there's nothing to construct there.
+
+## `categories.ts` — removed
+
+Used to re-export `CATEGORIES`/`Category` from `types.ts` "for import-path backwards compatibility." Checked during this pass: it had exactly one remaining consumer (`routes/feed.ts`), not the several the comment implied — every other file already imported directly from `types.ts`. Removed, and `feed.ts` now imports from `types.ts` directly like everything else does. If you're looking for `CATEGORIES`, it now only ever lives in one place.
+
 ## How this evolves
 
 This page describes `api/` as it actually reads today, not a permanent contract. If this page and the code ever disagree, trust the code, and tell us — that means this page is stale.
