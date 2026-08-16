@@ -1,6 +1,6 @@
 # Pipeline internals
 
-A deeper, implementation-level companion to the [Algorithm](Algorithm) page. That page is the *what and why* for a general reader; this page is the *how, precisely* — the actual function-by-function structure of `processing/`'s pipeline, and the ordering/architectural reasoning behind it, for anyone about to modify it. One `##` section per source file, filled in as each goes through the [module-by-module refactor](https://github.com/goodgorithm/goodgorithm/issues/45) currently underway — a couple have already grown enough to earn their own page: see [Deduplication](Deduplication) and [Bot Filter](Bot-Filter).
+A deeper, implementation-level companion to the [Algorithm](Algorithm) page. That page is the *what and why* for a general reader; this page is the *how, precisely* — the actual function-by-function structure of `processing/`'s pipeline, and the ordering/architectural reasoning behind it, for anyone about to modify it. One `##` section per source file, filled in as each goes through the [module-by-module refactor](https://github.com/goodgorithm/goodgorithm/issues/45) currently underway — a few have already grown enough to earn their own page: see [Deduplication](Deduplication), [Bot Filter](Bot-Filter), and [Topicality](Topicality).
 
 Feature-level policy reasoning — why a hashtag gets excluded, why a language gets filtered, why a category exists — stays on the [Content Policy](Content-Policy) page and in the repo's `CLAUDE.md`. This page only covers how the code itself is put together, not the policy behind any individual check.
 
@@ -86,6 +86,26 @@ Both are self-tags a poster applies to their own content, but matched differentl
 ### Quoted posts
 
 `quote_resolver.py` runs a quoted post's own text through `is_content_excluded` too, with the same `suppressed_terms` set — a quoted post carries its own moderation status independent of the post quoting it (see the [Content Policy](Content-Policy) page).
+
+## `sentiment.py`
+
+Content-derived sentiment score for a post, in `[-1, 1]`. Two paths: a trained CNN (loaded from R2, exported to ONNX) if available, [VADER](https://ojs.aaai.org/index.php/ICWSM/article/view/14550) (a rule-based lexicon) if not — see the [Algorithm](Algorithm) page's Sentiment section for the CNN's architecture and training data, and the `release-sentiment-model` skill for training/publishing a new version.
+
+### Load-once-per-process
+
+`score_sentiment` attempts `load_model()` exactly once, on its first call in a process's lifetime (`_load_attempted` gate) — not retried on every call, and not retried if it fails. This means a single process's output never mixes `cnn_v1`/`vader_v1` labels mid-run, and a transient R2 failure at startup doesn't turn into repeated failed load attempts on every subsequent post. `SENTIMENT_METHOD` records which path actually produced a given score, persisted per-post, so a mixed-history feed (e.g. spanning a deploy that changes model availability) is always auditable after the fact rather than just assumed.
+
+`load_model()` itself never raises — R2 not configured, a network error, or a corrupt/missing object all fall through to the same outcome: log once, leave the VADER path active. `config.SENTIMENT_MODEL_VERSION`, if set, skips the `resolve_version()` network call entirely (pins to an exact version rather than resolving R2's `latest.json` pointer) — see the [Configuration](Configuration) page's Trained models section.
+
+### The CNN's I/O contract
+
+Text goes through `sentiment_model.tokenize()`/`sentiment_model.encode()` (the shared, commit-pinned tokenizer) to produce `input_ids`, then a single ONNX Runtime inference call. The model's output is a 3-class probability distribution in a fixed order — `0=negative, 1=neutral, 2=positive` — baked in by the training notebook's label mapping, not something this file re-derives.
+
+The single `[-1, 1]` score is `P(positive) - P(negative)`, deliberately not `P(positive)` alone: a post the model is genuinely unsure about (high `P(neutral)`, low `P(positive)`/`P(negative)`) and a post the model finds genuinely conflicting (roughly equal `P(positive)`/`P(negative)`, low `P(neutral)`) both net a score near zero — collapsing two different kinds of "not clearly positive" into the same low-magnitude signal, which is the right behavior for a ranking input that only needs "how positive," not "how certain."
+
+### Not currently batched, unlike topicality's spaCy pass
+
+`score_sentiment` runs one ONNX inference call per post, not one call for the whole cycle — unlike `topicality.py`'s spaCy NER pass (see the [Topicality](Topicality) page's Batch processing section). This isn't leftover-to-fix inconsistency: the currently-published model's ONNX graph was exported with a **fixed batch dimension of 1** (`torch.onnx.export` with no `dynamic_axes` in `training/sentiment_cnn.ipynb`), so it literally cannot accept more than one post per inference call today. Batching this would mean changing the training notebook's export step to declare a dynamic batch axis, then training and publishing a new model version via the `release-sentiment-model` skill — a model-release change, not a code cleanup.
 
 ## How this evolves
 
