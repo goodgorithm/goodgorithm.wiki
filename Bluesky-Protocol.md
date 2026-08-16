@@ -26,6 +26,12 @@ The label stream is one of AT Protocol's generic `com.atproto.sync` subscription
 
 Spec: https://atproto.com/specs/event-stream
 
+## AppView
+
+The read service that resolves raw protocol records (bare AT-URIs, DIDs) into hydrated, display-ready views — profile info, post text, current label state — the same hydration a Bluesky client itself uses to render a post. `public.api.bsky.app` is Bluesky's own public, unauthenticated instance of it ("cached... intended for public web use cases," per Bluesky's own docs), not a service this project runs. `processing/src/pipeline_stages/quote_resolver.py` calls its `app.bsky.feed.getPosts` endpoint (batched, up to 25 URIs/call — a documented API limit, not a tunable) to resolve a Bluesky quote-post's own text/author for display; see the [Pipeline Internals](Pipeline-Internals) page's `quote_resolver.py` section for how that's used.
+
+Spec: https://docs.bsky.app/docs/api/app-bsky-feed-get-posts
+
 ## Jetstream
 
 A separate, Bluesky-operated service that re-publishes the raw AT Protocol firehose as plain JSON over WebSocket, filtered to requested collections. `ingestion/src/bluesky.ts` uses this instead of the raw firehose specifically so the main ingestion path never needs CBOR decoding or event-stream framing — only the (much lower-volume) labels stream does.

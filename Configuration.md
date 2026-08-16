@@ -118,6 +118,14 @@ How often `network_detector.detect_clusters()` runs — a full-table aggregate o
 
 `content_filter.py`'s own copy of the env var documented in full under `ingestion/` above — same name, independently read here for the self-applied-label check (not the moderation-stream check `ingestion/` does). Set it in both services to keep them in sync; Railway won't do that automatically.
 
+### Quote resolution
+
+See the [Pipeline Internals](Pipeline-Internals#quote_resolverpy) page's `quote_resolver.py` section for the batching/filtering mechanics.
+
+#### `QUOTE_RESOLVER_REQUEST_TIMEOUT_SECONDS` (optional, default `10`)
+
+Per-batch HTTP timeout for calls to Bluesky's public AppView (`getPosts`). `APPVIEW_BASE` and `GET_POSTS_MAX_URIS` are deliberately not env vars — the former is Bluesky's own canonical AppView URL, the latter is `getPosts`' documented max URIs per call; neither is something this project chooses.
+
 ### Context dependency
 
 See the [Pipeline Internals](Pipeline-Internals#context_dependencypy) page's `context_dependency.py` section for the full per-platform policy reasoning.

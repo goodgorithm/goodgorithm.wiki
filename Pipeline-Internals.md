@@ -133,6 +133,27 @@ Any one of these is sufficient to exclude:
 
 - **`CONTEXT_DEPENDENCY_BLUESKY_DEVALUE_MULTIPLIER`** (default `0.4`) — the `base_score` multiplier applied to a Bluesky reply to a different author. See [Configuration](Configuration).
 
+## `quote_resolver.py`
+
+Resolves a Bluesky quote-post's own text/author for display. See CLAUDE.md's Post attachments & embeds section for *why* this exists and lives in `processing/` rather than `api/`, the not_found-vs-null distinction, and the no-engagement-signals rule — this section only covers the mechanism. See also the [Bluesky Protocol](Bluesky-Protocol) page's AT-URI and AppView sections for the underlying protocol concepts.
+
+### Extracting the quote URI
+
+`extract_quote_uri` mirrors `api/src/attachments.ts`'s embed-nesting exactly: a direct quote embed (`app.bsky.embed.record`) carries the quoted URI at `embed.record.uri`, but Bluesky's "quote with attached media" embed (`app.bsky.embed.recordWithMedia`) nests one level deeper, at `embed.record.record.uri`. Only URIs pointing at an actual post (`/app.bsky.feed.post/` in the URI) are returned — a quote of a list, starter pack, or feed generator isn't a quote-post and has nothing for this module to resolve.
+
+### Batching, dedup, and per-batch failure isolation
+
+`resolve_quotes` de-dupes the input URIs first (multiple posts quoting the same URI shouldn't cost multiple `getPosts` calls), then chunks the unique set into groups of `GET_POSTS_MAX_URIS` (25, Bluesky's own documented per-call max — not a tunable, since raising it would just fail against Bluesky's own enforcement). Each batch's failure (network error, non-2xx, malformed JSON) is caught and logged independently — one bad batch doesn't prevent any other batch in the same cycle from resolving, and the URIs in the failed batch are simply absent from the returned dict.
+
+### Re-filtering and shape-mapping
+
+`_map_post_view` re-runs the same `content_filter.is_content_excluded` check a regular post gets, against the quoted post's own text — a quoted post's moderation status is independent of the outer post quoting it. It additionally checks `postView.labels` (externally-applied moderation labels, e.g. from `mod.bsky.app`, as of resolution time) against `content_filter.ADULT_LABEL_VALUES` — this is effectively a free, always-current label check for quoted content, since `getPosts` already returns current label state with no separate labeler-stream subscription needed the way `ingestion/`'s primary posts get via `blueskyLabels.ts`. The mapped output only ever carries `status`, `author` (`displayName`/`handle`/`avatarUrl`), `text`, and `createdAt` — every engagement-count field `getPosts` returns (`likeCount`, `repostCount`, etc.) is read from the response but never carried into the mapped shape.
+
+### Parameters
+
+- **`QUOTE_RESOLVER_REQUEST_TIMEOUT_SECONDS`** (default `10`) — per-batch HTTP request timeout. See [Configuration](Configuration).
+- **`APPVIEW_BASE`** / **`GET_POSTS_MAX_URIS`** — deliberately *not* env-configurable. `APPVIEW_BASE` is Bluesky's own canonical public AppView URL, not an operator-tunable setting (same treatment as `ingestion/`'s Jetstream URL); `GET_POSTS_MAX_URIS` is a fact about Bluesky's API, not a value this project chooses.
+
 ## How this evolves
 
 This page describes the code as it actually reads today, not a permanent contract — thresholds, stage order, and even which stages exist will keep shifting as the pipeline matures. If this page and the code ever disagree, trust the code, and tell us — that means this page is stale.
