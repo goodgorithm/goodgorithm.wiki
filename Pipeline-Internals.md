@@ -1,6 +1,6 @@
 # Pipeline internals
 
-A deeper, implementation-level companion to the [Algorithm](Algorithm) page. That page is the *what and why* for a general reader; this page is the *how, precisely* — the actual function-by-function structure of `processing/`'s pipeline, and the ordering/architectural reasoning behind it, for anyone about to modify it. One `##` section per source file, filled in as each goes through the [module-by-module refactor](https://github.com/goodgorithm/goodgorithm/issues/45) currently underway — a few have already grown enough to earn their own page: see [Deduplication](Deduplication), [Bot Filter](Bot-Filter), [Topicality](Topicality), [Categorization](Categorization), [Thumbnail Resolution](Thumbnail-Resolution), and [Ranking](Ranking).
+A deeper, implementation-level companion to the [Algorithm](Algorithm) page. That page is the *what and why* for a general reader; this page is the *how, precisely* — the actual function-by-function structure of `processing/`'s pipeline stages and supporting `infra/` code, and the ordering/architectural reasoning behind it, for anyone about to modify it. One `##` section per source file, filled in as each goes through the [module-by-module refactor](https://github.com/goodgorithm/goodgorithm/issues/45) currently underway — a few have already grown enough to earn their own page: see [Deduplication](Deduplication), [Bot Filter](Bot-Filter), [Topicality](Topicality), [Categorization](Categorization), [Thumbnail Resolution](Thumbnail-Resolution), and [Ranking](Ranking).
 
 Feature-level policy reasoning — why a hashtag gets excluded, why a language gets filtered, why a category exists — stays on the [Content Policy](Content-Policy) page and in the repo's `CLAUDE.md`. This page only covers how the code itself is put together, not the policy behind any individual check.
 
@@ -171,6 +171,37 @@ Detects whether a post's own text is confidently non-English, for the posts wher
 - **`LANGUAGE_FILTER_CONFIDENCE_THRESHOLD`** (default `0.3`) — the minimum confidence for `is_non_english` to actually exclude; below this, an inconclusive read is treated as "not enough signal," not "assume non-English." See [Configuration](Configuration).
 - **`LANGUAGE_FILTER_FETCH_TIMEOUT_SECONDS`** (default `30`) — timeout for the one-time model download.
 - **`MODEL_URL`** — deliberately *not* an env var. It's a version pin baked into code, same treatment `pyproject.toml` gives `en_core_web_sm`'s wheel URL — upgrading the model version is a code change, not a config flip.
+
+## `infra/db.py`
+
+Every Postgres read/write `processing/` does, over a shared connection pool (`DB_POOL_MIN_SIZE`/`DB_POOL_MAX_SIZE`, validated at startup so a misconfigured pair fails fast with a clear message rather than however `psycopg_pool` itself would report it).
+
+### `fetch_unprocessed_posts`: two decisions learned from real incidents
+
+Fetches newest-created-first, not FIFO. Under a deep backlog (ingestion outpacing processing), oldest-first would spend all its time on posts already at the retention edge — they'd get a `rank_score` and be cascade-deleted by `cleanup_old_data()` moments later, before `/feed` could ever serve them. Newest-first guarantees fresh content is always processed first; a post that never gets reached before it ages out was never going to make a useful feed entry anyway (MMR's `recency_decay` would have suppressed it too).
+
+The query uses `WHERE NOT EXISTS (SELECT 1 FROM processed_posts p WHERE p.raw_post_id = r.id)`, not the seemingly-equivalent `LEFT JOIN processed_posts p ON ... WHERE p.id IS NULL`. At real production scale this isn't a stylistic choice: the `LEFT JOIN` form crash-looped processing for hours (`QueryCanceled: statement timeout`) because Postgres's planner badly misestimated that anti-join's selectivity and picked a full `Parallel Seq Scan + Hash Join + Sort` over both tables instead of walking `raw_posts_created_at_idx` newest-first and stopping at `LIMIT`. `NOT EXISTS` gives the planner a much clearer anti-join signal, confirmed via `EXPLAIN` to correctly pick a `Nested Loop Anti Join` over the same index plus `processed_posts_raw_post_id_key` (index-only) — the same result set, same `ORDER BY`/`LIMIT`, dramatically cheaper by the planner's own cost estimate. Worth remembering if a future query here ever looks like it should be a `LEFT JOIN ... WHERE NULL` — that shape has a real, specific failure mode at this table's scale.
+
+### Batched writes
+
+`upsert_processed_posts` and `update_rank_scores` both chunk into fixed-size multi-row `VALUES` statements (`DB_UPSERT_PROCESSED_POSTS_CHUNK_SIZE`, `DB_RANK_SCORE_UPDATE_CHUNK_SIZE`) rather than either one round trip per row or one unbounded giant statement. One-row-at-a-time was a real production crash for `update_rank_scores` specifically — `refresh_rankings` can touch thousands of posts in a single cycle, and even modest per-round-trip latency compounds into minutes at that volume, all inside one process cycle with nothing else able to run. Chunking (rather than one giant statement) keeps query size and param count bounded regardless of how large a cycle's batch or the eligible ranking pool grows.
+
+### Whole-table, loaded-fresh-per-cycle reads
+
+`fetch_blocked_authors` and `fetch_suppressed_terms` both load their entire table once per cycle rather than querying per-post or caching with a TTL — both tables are small (moderator-curated), so this is cheaper than a per-post query and means a moderator's edit takes effect on the very next cycle with no service restart or cache invalidation to think about. See CLAUDE.md's Content moderation section for the moderation policy these tables encode; this is just the fetch shape.
+
+### `fetch_cluster_candidates`: promoted columns over JSON extraction
+
+Coordinated-bot-network detection: a full-table aggregate over `raw_posts`, structurally different from every other per-post read in this module and deliberately called on a much slower cadence than a normal cycle (`NETWORK_DETECTION_INTERVAL_SECONDS`, see `infra/network_detector.py`). Clusters Mastodon accounts by home domain (the part of `author_id` after `@`) whose *real* account-creation date falls within a tight span, with a volume floor so a handful of low-activity accounts on a big shared instance never gets flagged.
+
+Reads `mastodon_account_created_at` — a real column, populated at ingestion time from Mastodon's own `account.created_at` — rather than extracting `raw_json->'account'->>'created_at'` at query time. That JSON-path extraction across the full Mastodon population timed out in production; promoting a frequently-queried field out of `raw_json` into a real column is the same pattern `text`/`lang`/`author_id` already follow, not a one-off workaround. Deliberately not "when we first saw a post from them" — that's retention-windowed and would look artificially clustered for every account regardless of true age.
+
+`upsert_flagged_clusters`'s `ON CONFLICT` clause deliberately never touches `dismissed_at` — a moderator's dismissal of a false positive survives a later refresh (the cluster's counts still update) rather than silently re-appearing every run.
+
+### Parameters
+
+- **`DB_POOL_MIN_SIZE`** / **`DB_POOL_MAX_SIZE`** (default `1` / `5`) — connection pool bounds. `DB_POOL_MIN_SIZE` must not exceed `DB_POOL_MAX_SIZE` (validated at startup).
+- **`DB_UPSERT_PROCESSED_POSTS_CHUNK_SIZE`** (default `500`) / **`DB_RANK_SCORE_UPDATE_CHUNK_SIZE`** (default `1000`) — batched-write chunk sizes; see [Configuration](Configuration).
 
 ## How this evolves
 

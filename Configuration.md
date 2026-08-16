@@ -68,6 +68,18 @@ Postgres connection string. Checked by `config.validate()` before the service st
 
 Upstash's REST API credentials, not the raw `redis://` protocol. Every ephemeral/TTL'd piece of state this service keeps — dedup's LSH bands and MinHash signatures, bot-filter's velocity/self-dup tracking, topicality's entity-burst counters — lives here; Postgres holds every durable result.
 
+### Database
+
+See the [Pipeline Internals](Pipeline-Internals#infradbpy) page's `infra/db.py` section for the query-planner story and batching mechanics behind these.
+
+#### `DB_POOL_MIN_SIZE` / `DB_POOL_MAX_SIZE` (optional, default `1` / `5`)
+
+Connection pool bounds. `DB_POOL_MIN_SIZE` must not exceed `DB_POOL_MAX_SIZE` (validated at startup).
+
+#### `DB_UPSERT_PROCESSED_POSTS_CHUNK_SIZE` / `DB_RANK_SCORE_UPDATE_CHUNK_SIZE` (optional, default `500` / `1000`)
+
+Row counts per chunked multi-row `INSERT`/`UPDATE` statement for the two batched-write paths.
+
 ### Redis capacity
 
 #### `REDIS_MAX_BYTES` (optional, default `1073741824` = 1GB) / `REDIS_GUARD_INTERVAL_SECONDS` (optional, default `30`)
