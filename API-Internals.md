@@ -102,9 +102,9 @@ Assembles the Fastify app: CORS, rate limiting, then the route registrations. No
 
 There are no accounts, so a client's IP is the only thing this service can key spam/scraping protection on. `RATE_LIMIT_MAX`/`RATE_LIMIT_TIME_WINDOW` are sized to absorb normal feed-scrolling traffic while still blocking bursts — see [Configuration](Configuration) for the current values, and treat them as unvalidated against real traffic patterns, same caveat as most numeric defaults elsewhere in this codebase.
 
-### The `/v1/feed` + `/feed` dual registration
+### `/v1/feed` only, as of 2026-08-16
 
-See CLAUDE.md's Versioning & migration section for the full reasoning — in short, `api/` and `web/` deploy via separate, non-atomic pipelines, so registering the same handler under both the versioned and unversioned path is a deploy-safety measure, not a compatibility promise. Still present as of this pass; drop it once `web/`'s `/v1/feed` deploy is confirmed live and nothing else is known to call the old path.
+`feedRoute` used to also be registered unprefixed, alongside `{ prefix: "/v1" }`, as a deploy-safety measure against `api/`'s and `web/`'s separate, non-atomic CI pipelines — see CLAUDE.md's Versioning & migration section for the original reasoning. Dropped once `web/`'s `/v1/feed`-calling deploy was confirmed live on both staging and production (checked directly against each environment's served JS bundle, not just the source) and nothing else was found depending on the old path. `feed.test.ts` now asserts the unversioned path 404s, as a regression check against it quietly coming back.
 
 ### Parameters
 
