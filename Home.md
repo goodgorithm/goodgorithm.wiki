@@ -9,4 +9,8 @@ Goodgorithm is an open-source, free-forever, ad-free algorithmic feed of positiv
 
 For code, issues, and contributing, see the [GitHub repo](https://github.com/goodgorithm/goodgorithm). If you're looking for quick answers rather than the full picture, the app itself has an in-app FAQ page.
 
+## Dev
+
+- **[Configuration](Configuration)** — every environment-variable-driven tunable across the services: what it controls, and why the default is what it is.
+
 
