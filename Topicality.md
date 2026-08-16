@@ -42,6 +42,13 @@ Every kept entity mention bumps a short-TTL Redis counter (`burst:entity:{name}`
 
 Redis keys truncate entity names to `TOPICALITY_ENTITY_KEY_MAX_LEN` characters (100 by default) — spaCy NER can produce long multi-word entity strings (a `WORK_OF_ART` or `EVENT` label especially) with no length bound otherwise, an unbounded-length key risk (see the [Configuration](Configuration) page's Redis capacity section). This only affects the Redis key name, never the `entities` field actually persisted per post.
 
+## Batch processing
+
+Both the spaCy NER pass and the Redis burst-bump run once for the *whole processing batch*, not once per post — the same "batch, don't loop" shape `_compute_tfidf` already uses for TF-IDF fitting, applied consistently across the module:
+
+- **Entity extraction** (`extract_entities_typed_batch`) runs every post's text through spaCy's `nlp.pipe()` in one call, which is more efficient than calling the NER pipeline once per text in a loop. The single-text `extract_entities_typed`/`extract_entities` functions still exist as convenience wrappers (and are what the tests exercise directly), but `score_topicality` itself calls the batch function directly, not the single-text ones.
+- **Burst bumping** (`RedisBurstIndex.bump_entities`) takes every post's entity list at once and queues all of them into a single pipelined Redis call, rather than one pipelined call per post. This is lossless: Redis executes a pipeline's commands strictly in order, so a later post in the same batch still sees an earlier post's bump to a shared entity, exactly as it would if they were bumped one call at a time — just in one round trip for the whole batch instead of one per post.
+
 ## Parameters
 
 All seven below are environment-configurable; the numeric defaults are an empirically-validated configuration — **treat any change as unvalidated** until re-checked against a real production sample, the same caution the [Configuration](Configuration) page gives `BLUESKY_SAMPLE_RATE`.
