@@ -4,7 +4,7 @@ Every environment variable each service reads, what it controls, and why the def
 
 Real values are never committed anywhere — they're set per-service, per-environment in Railway (or a local `.env` for development). See the [Infrastructure](Infrastructure) page for the hosting setup these plug into.
 
-This page is filled in module by module as each one goes through the [refactor pass](https://github.com/goodgorithm/goodgorithm/issues/45) currently underway. Right now it covers `ingestion/` only.
+This page is filled in module by module as each one goes through the [refactor pass](https://github.com/goodgorithm/goodgorithm/issues/45) currently underway.
 
 ## `ingestion/`
 
@@ -315,3 +315,23 @@ Redis key truncation length for entity names — spaCy NER can produce long mult
 #### `TOPICALITY_RELEVANT_ENTITY_LABELS` (optional, default `PERSON,ORG,GPE,LOC,FAC,EVENT,NORP,WORK_OF_ART`)
 
 Comma-separated spaCy entity labels treated as topic-relevant, excluding calendar/quantity-flavored ones (`DATE`, `CARDINAL`, `MONEY`, etc.).
+
+## `api/`
+
+Env vars are read directly (`process.env.X`), not through a shared config module the way `processing/` uses `config.py` — this service is small enough that each file reads what it needs inline.
+
+### `DATABASE_URL` (required)
+
+Postgres connection string. Checked in `server.ts` before the app starts listening.
+
+### `DB_POOL_MAX_SIZE` (optional, default `5`)
+
+`postgres.js` connection pool size. A separate, independent value from `processing/`'s own `DB_POOL_MAX_SIZE` — same name (both modules are called `db`), unrelated pools for unrelated services; they don't need to be kept in sync the way `BLUESKY_ADULT_LABEL_VALUES` does. See the [API Internals](API-Internals#dbts) page.
+
+### `HEALTH_CHECK_TIMEOUT_MS` (optional, default `3000`)
+
+How long `/health`'s database check waits before giving up and reporting the database unreachable, well under `postgres.js`'s own ~30s default connection timeout. See the [API Internals](API-Internals#dbts) page.
+
+### `PORT` (optional, default `3000`)
+
+The port the Fastify server listens on.

@@ -26,6 +26,27 @@ Both `parseBlueskyExternal` (Bluesky link cards) and `parseMastodonCard` (Mastod
 
 A post is sensitive if *either* Mastodon's own self-reported `sensitive` boolean is `true`, *or* Bluesky's `record.labels.values` array is non-empty. Deliberately computed here in TypeScript rather than in `db.ts`'s SQL (e.g. `jsonb_array_length`) — a SQL-level check would throw the *entire* `/feed` query if even one row's `labels.values` isn't actually an array, since Jetstream relays whatever a client sent with no schema validation of its own. Checking defensively per-row in application code means one malformed row degrades gracefully (that post just isn't flagged sensitive) instead of taking down the whole page's response.
 
+## `db.ts`
+
+The one query behind `/feed`, plus the real `/health` check. A shared `postgres.js` connection pool (`DB_POOL_MAX_SIZE`), opened once at module load.
+
+### `FeedRow` vs. `FeedPost`
+
+`FeedRow` (this file) is the raw shape one Postgres row comes back as; `FeedPost` (`types.ts`) is the public `/feed` response shape. They're named differently on purpose so they can never be confused for each other — `routes/feed.ts` assembles a `FeedPost` from a `FeedRow` plus `buildAttachments()`'s output, `FeedRow` never escapes this file's boundary.
+
+### `fetchFeed`: cursor pagination and the eligibility gate
+
+`WHERE p.rank_score IS NOT NULL` is the eligibility gate — a post `processing/`'s `refresh_rankings()` hasn't (yet, or ever) assigned a rank to is invisible to `/feed`, not just deep in it. See `processing/`'s [Ranking](Ranking) page for why most eligible posts never get a `rank_score` at all (a size-capped candidate pool, not a bug). Pagination compares the tuple `(rank_score, id)` against the cursor's, not `rank_score` alone — `rank_score` isn't unique, so a tie-break on `id` is required for a stable sort order across pages; `ORDER BY p.rank_score DESC, r.id DESC` and the cursor comparison use the same tuple, so a page boundary can never split or duplicate a group of same-`rank_score` posts.
+
+### `checkDatabaseConnection`: bounded, not just present
+
+Runs an actual `SELECT 1`, not a "the process is still alive" check — `/health` backs both Railway's own `healthcheckPath` and an external uptime monitor, and neither is useful if it can't detect a genuinely unreachable database. Explicitly time-bounded via `Promise.race` against `HEALTH_CHECK_TIMEOUT_MS`, well under `postgres.js`'s own ~30s default `connect_timeout` — a health check that takes half a minute to report "unhealthy" is nearly as useless as one that never answers at all.
+
+### Parameters
+
+- **`DB_POOL_MAX_SIZE`** (default `5`) — `postgres.js` connection pool size.
+- **`HEALTH_CHECK_TIMEOUT_MS`** (default `3000`) — how long `/health`'s DB check waits before giving up and reporting unreachable.
+
 ## How this evolves
 
 This page describes `api/` as it actually reads today, not a permanent contract. If this page and the code ever disagree, trust the code, and tell us — that means this page is stale.
