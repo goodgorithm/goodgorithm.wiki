@@ -343,3 +343,7 @@ The `maximum` and `default` for `/feed`'s `?limit=` query parameter, enforced by
 ### `GIT_COMMIT_SHA` / `RAILWAY_GIT_COMMIT_SHA` (optional)
 
 The running deployment's commit SHA, reported by `/health`. `GIT_COMMIT_SHA` is set explicitly by `railway-deploy.sh`; `RAILWAY_GIT_COMMIT_SHA` is Railway's own auto-populated variable, currently unused in practice since this repo doesn't deploy via Railway's native GitHub trigger. See the [API Internals](API-Internals#routeshealthts) page.
+
+### `RATE_LIMIT_MAX` / `RATE_LIMIT_TIME_WINDOW` (optional, default `100` / `1 minute`)
+
+Requests per window per client IP (keyed on `X-Forwarded-For` via `trustProxy`, since there are no accounts to key on instead). **Treat as unvalidated** against real traffic patterns. See the [API Internals](API-Internals#appts) page.

@@ -90,6 +90,33 @@ The canonical shapes `api/`'s HTTP responses actually return — every route/par
 
 `buildBlueskyPostUrl` (did+rkey → `bsky.app` URL) is factored out and shared by `buildPermalink` here and `attachments.ts`'s quote-link parsing — both need to turn a Bluesky identifier pair into the same permalink shape, just sourced from different fields (`source_id` vs. a quote embed's `at://` URI). `buildPermalink` itself branches on platform for a structural reason, not a stylistic one: Bluesky's Jetstream firehose carries no profile/permalink data at all, but a working `bsky.app` URL is fully constructible client-side from the DID + rkey already present in `source_id`; Mastodon's `raw_json` already contains the real permalink straight from that instance's API, so there's nothing to construct there.
 
+## `app.ts`
+
+Assembles the Fastify app: CORS, rate limiting, then the route registrations. No auth anywhere — this is a deliberately public, read-only, unauthenticated API, so `cors` is registered with `origin: true` (any origin) rather than an allowlist.
+
+### `trustProxy` and why rate limiting keys on it
+
+`trustProxy: true` makes Fastify read the real client IP from `X-Forwarded-For` instead of seeing every request as coming from Railway's edge proxy. This matters specifically for `@fastify/rate-limit`, which keys its per-client bucket on the request IP by default — without `trustProxy`, every request would appear to come from the same proxy IP, and the whole service would share one rate-limit bucket instead of one per real client.
+
+### Rate limiting is the only identity signal available
+
+There are no accounts, so a client's IP is the only thing this service can key spam/scraping protection on. `RATE_LIMIT_MAX`/`RATE_LIMIT_TIME_WINDOW` are sized to absorb normal feed-scrolling traffic while still blocking bursts — see [Configuration](Configuration) for the current values, and treat them as unvalidated against real traffic patterns, same caveat as most numeric defaults elsewhere in this codebase.
+
+### The `/v1/feed` + `/feed` dual registration
+
+See CLAUDE.md's Versioning & migration section for the full reasoning — in short, `api/` and `web/` deploy via separate, non-atomic pipelines, so registering the same handler under both the versioned and unversioned path is a deploy-safety measure, not a compatibility promise. Still present as of this pass; drop it once `web/`'s `/v1/feed` deploy is confirmed live and nothing else is known to call the old path.
+
+### Parameters
+
+- **`RATE_LIMIT_MAX`** (default `100`) — requests per window per client IP.
+- **`RATE_LIMIT_TIME_WINDOW`** (default `1 minute`) — the window, in `@fastify/rate-limit`'s own string format.
+
+## `server.ts`
+
+The process entrypoint: checks `DATABASE_URL` is set (failing fast before `buildApp` even runs), builds the app, registers a `SIGTERM` handler that closes both the Fastify app and the DB pool before exiting, then listens.
+
+Binds to `0.0.0.0`, not `localhost` — deliberately not configurable, since binding to all interfaces is required for Railway/container networking to reach the process at all, not a per-environment preference the way `PORT` is.
+
 ## How this evolves
 
 This page describes `api/` as it actually reads today, not a permanent contract. If this page and the code ever disagree, trust the code, and tell us — that means this page is stale.
