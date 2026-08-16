@@ -12,5 +12,6 @@ For code, issues, and contributing, see the [GitHub repo](https://github.com/goo
 ## Dev
 
 - **[Configuration](Configuration)** — every environment-variable-driven tunable across the services: what it controls, and why the default is what it is.
+- **[Bluesky Protocol](Bluesky-Protocol)** — the AT Protocol / Bluesky concepts this codebase touches (AT-URIs, facets, moderation labels, event-stream framing, Jetstream), with links to the official specs.
 
 
