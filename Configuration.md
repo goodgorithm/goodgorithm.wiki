@@ -118,6 +118,10 @@ Pins the exact model version to load instead of resolving R2's `latest.json` poi
 
 Dead-man's-switch ping URL (e.g. a Healthchecks.io check), pinged once per fully successful processing cycle — placed after every stage in the loop completes without raising, since an unhandled exception crashing the process before that point *is* the missed-ping signal the monitor needs to see (see the [Infrastructure](Infrastructure) page's Monitoring section).
 
+#### `HEARTBEAT_PING_TIMEOUT_SECONDS` (optional, default `5`)
+
+HTTP timeout for the heartbeat ping request itself.
+
 ### Cycle cadence
 
 #### `PROCESSING_BATCH_SIZE` (optional, default `500`)
@@ -137,6 +141,22 @@ How often `refresh_rankings()` re-runs MMR ranking over the eligible window, thr
 #### `NETWORK_DETECTION_INTERVAL_SECONDS` (optional, default `3600`)
 
 How often `network_detector.detect_clusters()` runs — a full-table aggregate over `raw_posts` looking for coordinated-bot-network patterns (see the [Content Policy](Content-Policy) page's spam/bots section). Structurally heavier than a normal cycle, and looking for a slow-forming pattern rather than something needing near-real-time freshness — throttled far less frequently than ranking refresh above.
+
+### Coordinated network detection
+
+See the [Pipeline Internals](Pipeline-Internals#infranetwork_detectorpy) page's `infra/network_detector.py` section for why this signal (account-creation-date clustering) was chosen over the more obvious "many accounts, one domain" one. **Starting points, not empirically tuned** — treat any non-default value as unvalidated.
+
+#### `NETWORK_DETECTOR_MIN_CLUSTER_ACCOUNTS` (optional, default `5`)
+
+Minimum distinct accounts on one home domain to be a candidate cluster.
+
+#### `NETWORK_DETECTOR_MAX_ACCOUNT_CREATION_SPAN_DAYS` (optional, default `14`)
+
+How tightly those accounts' real creation dates must cluster.
+
+#### `NETWORK_DETECTOR_MIN_CLUSTER_POST_COUNT` (optional, default `50`)
+
+Volume floor so a handful of low-activity accounts on a big shared instance never gets flagged.
 
 ### Content moderation
 

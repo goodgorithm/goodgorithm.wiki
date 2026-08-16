@@ -224,6 +224,42 @@ Proactive Redis-capacity guard, called once per cycle (`pipeline.py`'s `enforce_
 - **`REDIS_GUARD_SCAN_COUNT`** (default `500`) — local to this module; the `SCAN` `COUNT` hint.
 - **`REDIS_GUARD_INTERVAL_SECONDS`** (default `30`) — read directly in `main.py`, not this module; how often the main loop calls `enforce_redis_capacity()` at all.
 
+## `infra/heartbeat.py`
+
+A single `ping(url)` function — fire-and-forget `GET` to a dead-man's-switch monitor (e.g. Healthchecks.io), swallowing any failure. See `CLAUDE.md`'s Monitoring & observability section for *why* it's called where it's called (specifically: after every stage of a cycle completes without raising, deliberately outside any try/except, since an unhandled exception crashing the process before that line *is* the missed-ping signal the monitor needs to see) — that reasoning doesn't belong here, the function itself has nothing more to it.
+
+### Parameters
+
+- **`HEARTBEAT_PING_TIMEOUT_SECONDS`** (default `5`) — HTTP timeout for the ping request.
+
+## `infra/model_store.py`
+
+See `CLAUDE.md`'s R2 sentiment-model registry paragraph for the versioning scheme itself (immutable `<prefix>/<version>/` artifacts, one atomically-flippable `<prefix>/latest.json` pointer) and why it's the reference pattern to extend rather than fork. The one mechanism worth calling out here: `ModelStore` is a `Protocol`, not a base class `R2ModelStore` inherits from — `sentiment.py`/`category_model.py`'s `load_model(store: ModelStore | None = None)` functions take one as an optional parameter, so tests substitute a fake store (see `test_model_store.py`'s `FakeS3Client`) without touching R2 or boto3 at all, while production code just omits the argument and gets a real `R2ModelStore`.
+
+No tunable constants live in this module — R2 credentials (`R2_ACCOUNT_ID` etc.) are already in `config.py`, and there's no local timeout/retry knob to expose (boto3's own client defaults apply, unchanged by this pass).
+
+## `infra/network_detector.py`
+
+Coordinated-bot-network detection: surfaces candidate clusters for a moderator to review, never auto-blocks anything — same human-decided precedent as the `blocked_authors` moderation blocklist. Called on a much slower cadence than a normal cycle (`NETWORK_DETECTION_INTERVAL_SECONDS`, see [Configuration](Configuration)), since `db.fetch_cluster_candidates` is a full-table aggregate, structurally heavier than any per-post check.
+
+### Why account-creation-date clustering, not just "many accounts, one domain"
+
+The obvious-looking signal — many accounts sharing a Mastodon home domain — was tested against real production data and rejected before this was built: large legitimate instances and bridge domains (a single popular instance, or Bridgy Fed's bridge domain used by thousands of individually-bridged real Bluesky users) can each have several thousand distinct posting accounts on one domain, which would trip any bare "N+ accounts, one domain" rule on completely ordinary traffic. The actual distinguishing signal this module uses instead: many same-domain accounts whose *real* Mastodon account-creation dates cluster tightly — a sudden batch of new accounts, not "when we first saw a post from them" (which is retention-windowed and would look artificially clustered for every account regardless of true age; see [infra/db.py](Pipeline-Internals#infradbpy)'s `mastodon_account_created_at` promoted-column note).
+
+This module was prompted by a real coordinated-network takedown that was originally found entirely by hand — a moderator noticed one post, then had to manually investigate to find dozens more on the same domain. `detect_clusters`/`record_clusters` exist to make that discovery automatic going forward, not to have caught that specific case (its accounts were already purged by the time this was built, so there was nothing left to calibrate the thresholds against directly).
+
+### Parameters
+
+**Starting points, not empirically tuned** — treat any value, default or otherwise, as unvalidated until this has run against real data for a while.
+
+- **`NETWORK_DETECTOR_MIN_CLUSTER_ACCOUNTS`** (default `5`) — minimum distinct accounts on one home domain to be a candidate cluster.
+- **`NETWORK_DETECTOR_MAX_ACCOUNT_CREATION_SPAN_DAYS`** (default `14`) — how tightly those accounts' creation dates must cluster.
+- **`NETWORK_DETECTOR_MIN_CLUSTER_POST_COUNT`** (default `50`) — volume floor, so a handful of low-activity accounts on a big shared instance never gets flagged.
+
+## `infra/redis_client.py`
+
+A lazy singleton wrapper around `upstash_redis.Redis` (`get_client()`), constructed once per process from `config.UPSTASH_REDIS_REST_URL`/`UPSTASH_REDIS_REST_TOKEN`. Nothing else to it — no tunables, no retry/backoff logic of its own.
+
 ## How this evolves
 
 This page describes the code as it actually reads today, not a permanent contract — thresholds, stage order, and even which stages exist will keep shifting as the pipeline matures. If this page and the code ever disagree, trust the code, and tell us — that means this page is stale.
