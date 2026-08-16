@@ -40,6 +40,14 @@ Override for which Bluesky global label value `blueskyLabels.ts` treats as "this
 
 Kill switch for `blueskyLabels.ts`'s connection to Bluesky's moderation-label stream only — set to any value to disable it without touching the primary Jetstream/Mastodon ingestion paths. Useful if that specific connection starts misbehaving in production and needs to be turned off without a full redeploy. Does not affect the hashtag/self-label/spoiler-text hard-excludes in `processing/src/content_filter.py`, which run independently.
 
+### `MASTODON_INSTANCES` (optional, default the current 8-instance list)
+
+Comma-separated list of Mastodon instance domains to poll. See the [Mastodon](Mastodon) page's Instance selection section before adding one — a candidate needs to be individually verified for both open public-timeline access and content-policy fit, not added because it's popular.
+
+### `MASTODON_POLL_INTERVAL_MS` / `MASTODON_REQUEST_TIMEOUT_MS` (optional, default `30000` / `10000`)
+
+How often each instance's public timeline is polled, and how long a single poll request waits before timing out. One pair of values applies to every instance in `MASTODON_INSTANCES`.
+
 ### `HEARTBEAT_URL_INGESTION` (optional)
 
 Dead-man's-switch ping URL (e.g. a Healthchecks.io check). Unset means no heartbeat is sent — never blocks startup either way. Pings periodically, but only if at least one post was actually inserted since the last check, since a quiet zero-insert window is exactly the failure this exists to catch (see the [Infrastructure](Infrastructure) page's Monitoring section).
