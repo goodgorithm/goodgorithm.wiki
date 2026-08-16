@@ -138,6 +138,34 @@ Minimum confidence for a post to actually be excluded as non-English — an inco
 
 Timeout for the one-time fastText model download.
 
+### Ranking
+
+See the [Ranking](Ranking) page for the MMR mechanics and full reasoning. **Treat any non-default value as unvalidated** until re-checked against real production data.
+
+#### `RANKING_POSITIVITY_THRESHOLD` (optional, default `0.3`)
+
+Minimum sentiment score for a post to be eligible for ranking at all.
+
+#### `RANKING_HALF_LIFE_HOURS` (optional, default `12.0`)
+
+Hours until a post's recency weight halves. Must be greater than 0 (validated at startup — it's a divisor).
+
+#### `RANKING_MMR_WINDOW_HOURS` (optional, default `72.0`)
+
+The time-based ranking-pool window. See `CLAUDE.md`'s Data retention section before changing — it's deliberately left wider than current data retention.
+
+#### `RANKING_MMR_CANDIDATE_POOL_SIZE` (optional, default `2000`)
+
+Size-based cap on the ranking pool, applied on top of the time window — bounds the O(n²) similarity computation's memory regardless of how large the eligible pool grows.
+
+#### `RANKING_MMR_LAMBDA` (optional, default `0.7`)
+
+MMR's relevance-vs-diversity trade-off weight.
+
+#### `RANKING_SIMILARITY_TFIDF_WEIGHT` / `RANKING_SIMILARITY_ENTITY_WEIGHT` (optional, default `0.5` / `0.5`)
+
+How TF-IDF cosine similarity and entity-overlap similarity combine into MMR's single similarity signal.
+
 ### Thumbnail resolution
 
 See the [Thumbnail Resolution](Thumbnail-Resolution) page for the SSRF-defense mechanics and full reasoning. **Treat any non-default value as unvalidated.**

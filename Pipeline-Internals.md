@@ -1,6 +1,6 @@
 # Pipeline internals
 
-A deeper, implementation-level companion to the [Algorithm](Algorithm) page. That page is the *what and why* for a general reader; this page is the *how, precisely* — the actual function-by-function structure of `processing/`'s pipeline, and the ordering/architectural reasoning behind it, for anyone about to modify it. One `##` section per source file, filled in as each goes through the [module-by-module refactor](https://github.com/goodgorithm/goodgorithm/issues/45) currently underway — a few have already grown enough to earn their own page: see [Deduplication](Deduplication), [Bot Filter](Bot-Filter), [Topicality](Topicality), [Categorization](Categorization), and [Thumbnail Resolution](Thumbnail-Resolution).
+A deeper, implementation-level companion to the [Algorithm](Algorithm) page. That page is the *what and why* for a general reader; this page is the *how, precisely* — the actual function-by-function structure of `processing/`'s pipeline, and the ordering/architectural reasoning behind it, for anyone about to modify it. One `##` section per source file, filled in as each goes through the [module-by-module refactor](https://github.com/goodgorithm/goodgorithm/issues/45) currently underway — a few have already grown enough to earn their own page: see [Deduplication](Deduplication), [Bot Filter](Bot-Filter), [Topicality](Topicality), [Categorization](Categorization), [Thumbnail Resolution](Thumbnail-Resolution), and [Ranking](Ranking).
 
 Feature-level policy reasoning — why a hashtag gets excluded, why a language gets filtered, why a category exists — stays on the [Content Policy](Content-Policy) page and in the repo's `CLAUDE.md`. This page only covers how the code itself is put together, not the policy behind any individual check.
 
@@ -43,7 +43,7 @@ Writes are batched into chunks (`db.upsert_processed_posts`), not one round trip
 
 ### `refresh_rankings()`
 
-Re-runs MMR over the full eligible window (see the [Algorithm](Algorithm) page's Ranking section), on its own throttle independent of `run_cycle` (`REFRESH_RANKINGS_INTERVAL_SECONDS`, see [Configuration](Configuration)). It has to run even on a cycle with zero new posts — the eligible window's *membership* shifts on its own as posts age past `MMR_WINDOW_HOURS`, which changes every remaining post's diversity trade-offs, not just a newly-arrived post's.
+Re-runs MMR over the full eligible window (see the [Algorithm](Algorithm) page's Ranking section), on its own throttle independent of `run_cycle` (`REFRESH_RANKINGS_INTERVAL_SECONDS`, see [Configuration](Configuration)). It has to run even on a cycle with zero new posts — the eligible window's *membership* shifts on its own as posts age past `RANKING_MMR_WINDOW_HOURS`, which changes every remaining post's diversity trade-offs, not just a newly-arrived post's. See the [Ranking](Ranking) page.
 
 ### `enforce_redis_capacity()`
 
@@ -55,7 +55,7 @@ The retroactive half of the moderation blocklist. `run_cycle`'s per-post check o
 
 ### `cleanup_old_data()`
 
-Deletes `raw_posts` past the retention cutoff every single cycle — safe to run unconditionally since the delete is indexed and typically matches nothing once the initial backlog is cleared. See `CLAUDE.md`'s Data retention section for the retention window itself, and why `ranking.py`'s `MMR_WINDOW_HOURS` is left looking inconsistent with it on purpose.
+Deletes `raw_posts` past the retention cutoff every single cycle — safe to run unconditionally since the delete is indexed and typically matches nothing once the initial backlog is cleared. See `CLAUDE.md`'s Data retention section for the retention window itself, and why `ranking.py`'s `RANKING_MMR_WINDOW_HOURS` is left looking inconsistent with it on purpose.
 
 ### `PIPELINE_VERSION`
 

@@ -1,0 +1,51 @@
+# Ranking
+
+How the eligible pool gets turned into an ordered `rank_score` every cycle. See the [Algorithm](Algorithm) page's Base score and Ranking (MMR) sections for the public-facing *what and why* (including the formula and the no-engagement-signals guarantee) — this page is the implementation detail behind it, for anyone about to modify `processing/src/pipeline_stages/ranking.py`.
+
+## Base score, eligibility, and the ranking window
+
+`compute_base_score` is pure content-derived multiplication — `positivity(sentiment) × topicality × recency_decay × context_penalty` — computed for every fetched post unconditionally in `run_cycle`, not just the ones that end up ranked.
+
+`recency_decay` is a standard exponential half-life: `0.5 ** (age_hours / RANKING_HALF_LIFE_HOURS)`. Because `compute_base_score` runs on arbitrarily old posts (backlog/boosted ingestion can surface content genuinely months old), the decayed value can underflow Postgres's `REAL` (float4) column — still a valid nonzero Python float, but too small for `REAL` to store, raising `NumericValueOutOfRange` on write. `MIN_DECAY` (`1e-30`, comfortably above float4's ~1.4e-45 underflow floor) snaps anything below it to exactly `0.0` instead — both safely representable and the semantically correct value for "no recency weight left." This is a correctness-tied implementation constant, not an operator tunable, so it's deliberately not an env var.
+
+`rank_posts` only ever ranks a *subset* of scored posts: `filter_eligible` first drops bot-flagged, non-canonical (dedup loser), and below-threshold-sentiment posts, then a time window (`RANKING_MMR_WINDOW_HOURS`) drops anything too old. See `CLAUDE.md`'s Data retention section for why the window is left at 72h even though 24h data retention effectively caps it tighter today — don't "fix" that mismatch without reading that section first.
+
+## MMR, briefly
+
+Ranking uses [Maximal Marginal Relevance](https://doi.org/10.1145/290941.291025) (Carbonell & Goldstein, 1998) — a well-known technique for exactly this problem, so this page won't re-derive it from scratch. The short version: instead of just sorting by relevance, MMR greedily builds the ranked list one post at a time, at each step picking whichever remaining candidate maximizes `λ × relevance − (1 − λ) × similarity to what's already been picked`. The effect is that once a topic is well-represented in the selected set, near-duplicate posts on that same topic get pushed down even if their raw relevance is high — this is what stops one big story from filling the feed with a dozen near-identical posts.
+
+Here, relevance is `base_score` and `λ` is `RANKING_MMR_LAMBDA` (default `0.7` — weighted toward relevance over diversity). Similarity blends two signals, weighted by `RANKING_SIMILARITY_TFIDF_WEIGHT`/`RANKING_SIMILARITY_ENTITY_WEIGHT` (default `0.5`/`0.5`):
+
+- **TF-IDF cosine similarity** — a fresh `TfidfVectorizer` fit per-batch over the windowed pool's own text (sklearn defaults, unlike [Topicality](Topicality)'s deliberately-tuned deviations — this fit only needs to compare posts against each other, not score absolute salience).
+- **Entity Jaccard similarity** — shared-entity overlap between two posts' `entities` lists (the same entities [Topicality](Topicality) extracts).
+
+`rank_score` is each post's MMR value at the round it was selected — provably non-increasing across rounds (a round's winner is bounded by the previous round's max), so `ORDER BY rank_score DESC` in `api/`'s `/feed` query reproduces the exact selection order without `api/` needing to know anything about MMR itself.
+
+## Why the entity-similarity pass is a sparse matrix multiply
+
+A naive pairwise Jaccard computation is a Python double loop — set operations and function calls for every pair, which is fine for a handful of posts but becomes tens of millions of interpreted operations at real eligible-pool volume, slow and memory-hungry enough to crash the process outright. `_entity_similarity_matrix` computes the same intersection/union math as one sparse matrix multiply instead: build an `n × |vocab|` binary "post mentions entity" matrix `M`, and `M @ M.T` gives every pair's intersection count in a single C-level sparse matmul; union follows from each post's own entity-set size via broadcasting. Same trick in spirit as [Topicality](Topicality)'s `nlp.pipe()` batching — moving repeated per-pair Python work into one vectorized call.
+
+## Why there's a candidate-pool size cap on top of the time window
+
+The time window (`RANKING_MMR_WINDOW_HOURS`) bounds the eligible pool by *time*, not *size* — under real ingestion volume the pool can hold many thousands of eligible posts and keep growing. Vectorizing the similarity computation (above) made it fast, but both `_similarity_matrix`'s TF-IDF and entity components still materialize dense `n × n` float64 arrays — memory scales with the *square* of the pool size regardless of how fast the math runs, and a large enough pool will OOM-kill the process on a memory-constrained container no matter how vectorized the compute is.
+
+`RANKING_MMR_CANDIDATE_POOL_SIZE` (default `2000`) caps the pool to the top candidates by `base_score` before any `O(n²)` structure gets built — the same idea as the time-based window, just a size-based one. This is self-correcting rather than a hard loss: the pool is reselected fresh every cycle, so a post that misses the cut can still enter later once higher-scoring posts decay past it.
+
+## The MMR selection loop's other optimization
+
+Textbook greedy MMR recomputes, for every remaining candidate on every round, its max similarity to everything already selected — another `O(n²)` pure-Python hot spot alongside the entity-similarity loop above. `rank_posts` instead tracks a running `max_sim_to_selected` vector, updated with one vectorized `np.maximum` per round against the newly-selected post's similarity column — each round's per-candidate max-similarity-to-selected is maintained incrementally rather than recomputed from scratch.
+
+## Parameters
+
+**Treat any non-default value as unvalidated** until re-checked against real production data — none of these have had the same tuning-pass rigor as [Deduplication](Deduplication)'s or [Bot Filter](Bot-Filter)'s parameters.
+
+- **`RANKING_POSITIVITY_THRESHOLD`** (default `0.3`) — the minimum sentiment score for a post to be eligible at all.
+- **`RANKING_HALF_LIFE_HOURS`** (default `12.0`) — how many hours until a post's recency weight halves. Must be greater than 0 (validated at startup — it's a divisor).
+- **`RANKING_MMR_WINDOW_HOURS`** (default `72.0`) — the time-based eligibility window. See CLAUDE.md's Data retention section before changing.
+- **`RANKING_MMR_CANDIDATE_POOL_SIZE`** (default `2000`) — the size-based cap described above.
+- **`RANKING_MMR_LAMBDA`** (default `0.7`) — MMR's relevance/diversity trade-off.
+- **`RANKING_SIMILARITY_TFIDF_WEIGHT`** / **`RANKING_SIMILARITY_ENTITY_WEIGHT`** (default `0.5`/`0.5`) — how the two similarity signals combine.
+
+## How this evolves
+
+This page describes `ranking.py` as it actually reads today, not a permanent contract. If this page and the code ever disagree, trust the code, and tell us — that means this page is stale.
