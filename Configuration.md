@@ -53,3 +53,23 @@ How often each instance's public timeline is polled, and how long a single poll 
 ### `HEARTBEAT_URL_INGESTION` (optional) / `HEARTBEAT_INTERVAL_MS` (optional, default `300000`)
 
 Dead-man's-switch ping URL (e.g. a Healthchecks.io check) and how often to check whether to ping it. Unset URL means no heartbeat is sent — never blocks startup either way. Pings only if at least one post was actually inserted since the last check, since a quiet zero-insert window is exactly the failure this exists to catch (see the [Infrastructure](Infrastructure) page's Monitoring section).
+
+## `processing/`
+
+### `PROCESSING_BATCH_SIZE` (optional, default `500`)
+
+How many unprocessed posts `run_cycle` fetches and scores in one pass. Larger batches amortize per-cycle overhead (TF-IDF fit, DB round trips) better but hold more state in memory per cycle and delay everything after the first post in the batch from reaching `refresh_rankings`.
+
+### `PROCESSING_INTERVAL_SECONDS` (optional, default `300`) / `PROCESSING_BACKLOG_BUFFER_SECONDS` (optional, default `3`)
+
+Two different sleep durations between cycles, chosen by whether the cycle that just ran actually found work. `PROCESSING_INTERVAL_SECONDS` applies after a cycle that processed nothing — a genuinely idle moment, safe to wait out in full. `PROCESSING_BACKLOG_BUFFER_SECONDS` applies after a cycle that did have work: sleeping the full interval unconditionally would waste real time while a backlog sits unprocessed, but sleeping zero would hammer Postgres/Redis in a tight loop. The short fixed buffer is the middle ground between those two failure modes.
+
+Raise `PROCESSING_BACKLOG_BUFFER_SECONDS` for a low-traffic environment where a slightly slower backlog drain is an acceptable trade for fewer DB/Redis round trips.
+
+### `REFRESH_RANKINGS_INTERVAL_SECONDS` (optional, default `30`)
+
+How often `refresh_rankings()` re-runs MMR ranking over the eligible window, throttled independently of the main processing loop above. `refresh_rankings()` rebuilds MMR's similarity matrices from scratch every time it runs — real O(n²) work over the whole candidate pool, not something worth redoing on every single loop iteration when the pool has barely changed since the last run. A few seconds to tens of seconds of `rank_score` staleness is imperceptible in the feed — freshness there is dominated by new posts being inserted continuously, not by how fast the diversity re-ranking catches up.
+
+### `NETWORK_DETECTION_INTERVAL_SECONDS` (optional, default `3600`)
+
+How often `network_detector.detect_clusters()` runs — a full-table aggregate over `raw_posts` looking for coordinated-bot-network patterns (see the [Content Policy](Content-Policy) page's spam/bots section). Structurally heavier than a normal cycle, and looking for a slow-forming pattern rather than something needing near-real-time freshness — throttled far less frequently than ranking refresh above.
