@@ -90,10 +90,6 @@ The canonical shapes `api/`'s HTTP responses actually return — every route/par
 
 `buildBlueskyPostUrl` (did+rkey → `bsky.app` URL) is factored out and shared by `buildPermalink` here and `attachments.ts`'s quote-link parsing — both need to turn a Bluesky identifier pair into the same permalink shape, just sourced from different fields (`source_id` vs. a quote embed's `at://` URI). `buildPermalink` itself branches on platform for a structural reason, not a stylistic one: Bluesky's Jetstream firehose carries no profile/permalink data at all, but a working `bsky.app` URL is fully constructible client-side from the DID + rkey already present in `source_id`; Mastodon's `raw_json` already contains the real permalink straight from that instance's API, so there's nothing to construct there.
 
-## `categories.ts` — removed
-
-Used to re-export `CATEGORIES`/`Category` from `types.ts` "for import-path backwards compatibility." Checked during this pass: it had exactly one remaining consumer (`routes/feed.ts`), not the several the comment implied — every other file already imported directly from `types.ts`. Removed, and `feed.ts` now imports from `types.ts` directly like everything else does. If you're looking for `CATEGORIES`, it now only ever lives in one place.
-
 ## How this evolves
 
 This page describes `api/` as it actually reads today, not a permanent contract. If this page and the code ever disagree, trust the code, and tell us — that means this page is stale.
