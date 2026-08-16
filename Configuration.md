@@ -48,6 +48,6 @@ Comma-separated list of Mastodon instance domains to poll. See the [Mastodon](Ma
 
 How often each instance's public timeline is polled, and how long a single poll request waits before timing out. One pair of values applies to every instance in `MASTODON_INSTANCES`.
 
-### `HEARTBEAT_URL_INGESTION` (optional)
+### `HEARTBEAT_URL_INGESTION` (optional) / `HEARTBEAT_INTERVAL_MS` (optional, default `300000`)
 
-Dead-man's-switch ping URL (e.g. a Healthchecks.io check). Unset means no heartbeat is sent — never blocks startup either way. Pings periodically, but only if at least one post was actually inserted since the last check, since a quiet zero-insert window is exactly the failure this exists to catch (see the [Infrastructure](Infrastructure) page's Monitoring section).
+Dead-man's-switch ping URL (e.g. a Healthchecks.io check) and how often to check whether to ping it. Unset URL means no heartbeat is sent — never blocks startup either way. Pings only if at least one post was actually inserted since the last check, since a quiet zero-insert window is exactly the failure this exists to catch (see the [Infrastructure](Infrastructure) page's Monitoring section).
