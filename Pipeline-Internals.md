@@ -92,6 +92,32 @@ Redis keys hash the template skeleton (SHA-1) rather than embedding the raw skel
 
 Each of the three Redis-backed checks batches its own read/write pair into a single pipelined call (`pipe.exec()`), the same pattern `dedup.py`/`topicality.py` use elsewhere in this module family — three round trips per scored post, not up to six. Originally unbatched; every `incr`/`expire`/`sadd` was its own separate HTTP round trip to Upstash, a real cost at `PROCESSING_BATCH_SIZE` volume given Upstash's per-request latency and billing.
 
+## `content_filter.py`
+
+Three independent hard-exclude checks, combined by `is_content_excluded` — cheapest first, so the more expensive regex-per-term check runs last and only when the first two haven't already excluded the post. See the [Content Policy](Content-Policy) page for the policy behind what gets excluded and why; this section only covers the mechanism.
+
+### `suppressed_terms` vs `ADULT_LABEL_VALUES`
+
+Two different exclusion vocabularies, deliberately not unified into one:
+
+- **`suppressed_terms`** — a moderator-curated Postgres table, loaded fresh once per processing cycle (`db.fetch_suppressed_terms()`), not a module constant. A moderator can add or remove a term without a code change or redeploy. Checked against post-body hashtags (`has_excluded_hashtag`) and Mastodon's `spoiler_text` field (`has_excluded_spoiler_text`).
+- **`ADULT_LABEL_VALUES`** — Bluesky's own fixed moderation-service label vocabulary (`com.atproto.label.defs`), not something a moderator curates. Hand-mirrored in `ingestion/src/blueskyLabels.ts` — see the [Bluesky Protocol](Bluesky-Protocol) page's Moderation labels section, and the [Configuration](Configuration) page's `BLUESKY_ADULT_LABEL_VALUES` entry for the drift risk that duplication carries.
+
+### Hashtag vs. spoiler-text matching
+
+Both are self-tags a poster applies to their own content, but matched differently because of how each is actually formatted:
+
+- **Hashtags** (`has_excluded_hashtag`) — extracted via regex, then checked by exact (case-insensitive) match against `suppressed_terms`.
+- **Mastodon spoiler text** (`has_excluded_spoiler_text`) — a free-text content-warning field (e.g. `"NSFW"`, `"cw: nsfw"`), not hashtag-formatted, so this matches `suppressed_terms` as whole words within that free text instead — a bare substring check would wrongly match something like "nsfwoosh." Bluesky's `raw_json` has no `spoiler_text` key at all, so this is always a no-op there; `has_excluded_self_label` is Bluesky's equivalent path.
+
+### Bluesky self-labels
+
+`extract_self_label_values` reads `record.labels.values[].val` defensively — Jetstream relays whatever a client sent with no schema validation of its own, so every level of this structure is checked before trusting it, the same defensiveness `api/`'s embed parsing applies to untrusted `raw_json`. Mastodon rows have no `commit` key at all, so this naturally — not as a special case — returns an empty list for them.
+
+### Quoted posts
+
+`quote_resolver.py` runs a quoted post's own text through `is_content_excluded` too, with the same `suppressed_terms` set — a quoted post carries its own moderation status independent of the post quoting it (see the [Content Policy](Content-Policy) page).
+
 ## How this evolves
 
 This page describes the code as it actually reads today, not a permanent contract — thresholds, stage order, and even which stages exist will keep shifting as the pipeline matures. If this page and the code ever disagree, trust the code, and tell us — that means this page is stale.
