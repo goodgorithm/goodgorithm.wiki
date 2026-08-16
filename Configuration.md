@@ -82,9 +82,23 @@ Row counts per chunked multi-row `INSERT`/`UPDATE` statement for the two batched
 
 ### Redis capacity
 
-#### `REDIS_MAX_BYTES` (optional, default `1073741824` = 1GB) / `REDIS_GUARD_INTERVAL_SECONDS` (optional, default `30`)
+See the [Pipeline Internals](Pipeline-Internals#infraredis_guardpy) page's `infra/redis_guard.py` section for the full mechanics.
 
-`REDIS_MAX_BYTES` is the Upstash plan's byte cap for this environment — an account/plan fact, not something derivable from code, and can change independently of a deploy. `REDIS_GUARD_INTERVAL_SECONDS` is how often the main loop checks Redis's own reported usage against that cap and proactively clears expendable state (short-lived entity-burst counters, bot-filter's secondary self-dup signal — never dedup's own state, losing that would let duplicates back into the feed unnoticed) once usage crosses 85% of it, instead of writing blind until Upstash rejects a write outright and crashes the process.
+#### `REDIS_MAX_BYTES` (optional, default `1073741824` = 1GB)
+
+The Upstash plan's byte cap for this environment — an account/plan fact, not something derivable from code, and can change independently of a deploy. Must be greater than 0 (validated at startup — it's a divisor). Lives in `config.py`, not `redis_guard.py` itself, since it's threaded cross-module from `pipeline.py`'s `enforce_redis_capacity()`.
+
+#### `REDIS_SOFT_LIMIT_RATIO` (optional, default `0.85`)
+
+The fraction of `REDIS_MAX_BYTES` at which proactive cleanup kicks in, instead of writing blind until Upstash rejects a write outright and crashes the process. Same `config.py` treatment as `REDIS_MAX_BYTES`, for the same reason.
+
+#### `REDIS_GUARD_INTERVAL_SECONDS` (optional, default `30`)
+
+How often the main loop checks Redis's own reported usage against `REDIS_MAX_BYTES`. Read directly in `main.py`, not `redis_guard.py`.
+
+#### `REDIS_GUARD_SCAN_COUNT` (optional, default `500`)
+
+The `COUNT` hint passed to Redis's `SCAN` when clearing expendable keys — how many keys are examined per scan iteration.
 
 The check was originally unthrottled, running on every loop iteration — as often as every `PROCESSING_BACKLOG_BUFFER_SECONDS` under a real backlog. Redis usage is driven by steady write volume, not something that spikes meaningfully within a few seconds, so checking that often bought no real safety margin over checking every 30s — just extra Upstash request volume.
 

@@ -203,6 +203,27 @@ Reads `mastodon_account_created_at` — a real column, populated at ingestion ti
 - **`DB_POOL_MIN_SIZE`** / **`DB_POOL_MAX_SIZE`** (default `1` / `5`) — connection pool bounds. `DB_POOL_MIN_SIZE` must not exceed `DB_POOL_MAX_SIZE` (validated at startup).
 - **`DB_UPSERT_PROCESSED_POSTS_CHUNK_SIZE`** (default `500`) / **`DB_RANK_SCORE_UPDATE_CHUNK_SIZE`** (default `1000`) — batched-write chunk sizes; see [Configuration](Configuration).
 
+## `infra/redis_guard.py`
+
+Proactive Redis-capacity guard, called once per cycle (`pipeline.py`'s `enforce_redis_capacity()`, from `main.py`) before that cycle's dedup/bot-filter/topicality writes land. See `CLAUDE.md`'s Redis capacity section for the incident that motivated this and the full list of what gets cleared and why — this section only covers the mechanism.
+
+### Why the real config values live in `config.py`, not here
+
+`enforce(max_bytes, soft_limit_ratio)` takes both as parameters, with `DEFAULT_MAX_BYTES`/`DEFAULT_SOFT_LIMIT_RATIO` module constants as fallbacks for a bare call (tests, a REPL). In production, `pipeline.py`'s `enforce_redis_capacity()` always calls `redis_guard.enforce(config.REDIS_MAX_BYTES, config.REDIS_SOFT_LIMIT_RATIO)` explicitly — both values are account/plan facts (the Upstash plan's byte cap, and how close to it is safe) that can change independently of a deploy, threaded through from `config.py` the same way `REDIS_MAX_BYTES` already was before this pass, rather than each living as a separate, redundant env var local to this module.
+
+### The soft-limit check and what gets cleared
+
+`enforce` reads Redis's own `INFO memory` `used_memory` figure (`get_used_memory_bytes`, never raises — a monitoring failure must never crash the cycle it's protecting) and logs the current usage ratio every cycle, for visibility that didn't exist before this guard did. Once usage crosses `soft_limit_ratio` of `max_bytes`, it clears `EXPENDABLE_KEY_PATTERNS` — a short, deliberately curated list (`burst:entity:*`, `cluster:*:authors`), not a simple tunable, since the wrong pattern here is a correctness risk, not just a tuning miss. Dedup's own state (`lsh:band:*`, `mh:*`, `dedup:cluster:*`) is never touched: silently losing it would let duplicate content back into the feed unnoticed, a worse failure mode than the loud crash this guard exists to prevent in the first place.
+
+`clear_expendable_data` walks each pattern with a paginated `SCAN`/`DELETE` (`_scan_delete`, bounded by `REDIS_GUARD_SCAN_COUNT`'s `COUNT` hint) rather than `KEYS` — `SCAN` doesn't block Redis while it runs, which matters on a shared Upstash instance already near its capacity limit.
+
+### Parameters
+
+- **`REDIS_MAX_BYTES`** (default `1073741824` = 1GB) — lives in `config.py`. Must be greater than 0 (validated at startup — it's a divisor in the usage-ratio calculation).
+- **`REDIS_SOFT_LIMIT_RATIO`** (default `0.85`) — also `config.py`, same cross-module reasoning as `REDIS_MAX_BYTES`.
+- **`REDIS_GUARD_SCAN_COUNT`** (default `500`) — local to this module; the `SCAN` `COUNT` hint.
+- **`REDIS_GUARD_INTERVAL_SECONDS`** (default `30`) — read directly in `main.py`, not this module; how often the main loop calls `enforce_redis_capacity()` at all.
+
 ## How this evolves
 
 This page describes the code as it actually reads today, not a permanent contract — thresholds, stage order, and even which stages exist will keep shifting as the pipeline matures. If this page and the code ever disagree, trust the code, and tell us — that means this page is stale.
