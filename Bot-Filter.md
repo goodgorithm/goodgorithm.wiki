@@ -4,7 +4,7 @@ Content-derived bot/spam heuristics only — posting velocity, self-duplication 
 
 ## Scoring
 
-Four independent components, combined by weight (velocity 30%, self-duplication 25%, lexical 20%, template 25%) into one `bot_score`; `BOT_SCORE_THRESHOLD` (0.5) flags a post as bot-like. Velocity alone, even fully maxed out, can never cross that threshold by itself (weight 0.3 < threshold 0.5) — a genuinely active person posting a lot during breaking news shouldn't get caught by that signal alone.
+Four independent components, combined by weight (velocity 30%, self-duplication 25%, lexical 20%, template 25%) into one `bot_score`; `BOT_FILTER_BOT_SCORE_THRESHOLD` (0.5) flags a post as bot-like. Velocity alone, even fully maxed out, can never cross that threshold by itself (weight 0.3 < threshold 0.5) — a genuinely active person posting a lot during breaking news shouldn't get caught by that signal alone.
 
 ## Lexical spam patterns
 
@@ -12,7 +12,7 @@ Link density, hashtag density, and ALL-CAPS ratio, each independently capped, th
 
 ## Template repetition
 
-Catches a fixed template wrapped around long variable content (e.g. "Now playing on X: SONG by ARTIST! Tune in now: URL") that dedup's whole-text MinHash/Jaccard is blind to — a short fixed template diluted by a long variable middle never crosses [Deduplication](Deduplication)'s Jaccard threshold. The "skeleton" is the first `TEMPLATE_PREFIX_WORDS` and last `TEMPLATE_SUFFIX_WORDS` words of the normalized text, keyed per-author — two different accounts happening to reduce to a similar skeleton is fine, never a correctness risk, since the counter is keyed by `(author_id, skeleton)`.
+Catches a fixed template wrapped around long variable content (e.g. "Now playing on X: SONG by ARTIST! Tune in now: URL") that dedup's whole-text MinHash/Jaccard is blind to — a short fixed template diluted by a long variable middle never crosses [Deduplication](Deduplication)'s Jaccard threshold. The "skeleton" is the first `BOT_FILTER_TEMPLATE_PREFIX_WORDS` and last `BOT_FILTER_TEMPLATE_SUFFIX_WORDS` words of the normalized text, keyed per-author — two different accounts happening to reduce to a similar skeleton is fine, never a correctness risk, since the counter is keyed by `(author_id, skeleton)`.
 
 The window is currently 3 words / 2 words — narrowed from an original 4/3 after a real templated-radio-bot account was found to rotate across several differently-branded "stations," each with its own emoji landing on word 4 and its own genre hashtag in the last 3 words under the wider window, splitting one account's repeat count across several skeletons instead of accumulating in one. The narrower window unifies all of that account's stations into a single skeleton, confirmed directly against the real text.
 
@@ -23,11 +23,25 @@ All three pieces of state — velocity, self-duplication cluster membership, tem
 - **Fixed window** (velocity, self-duplication): TTL is set once, on the key's first write in a window, and never refreshed after (`EXPIRE ... NX`). This matters specifically for the self-duplication cluster-membership set, which *grows* with each new author added to it — without NX, a sustained coordinated bot wave (many distinct authors reposting into one cluster, exactly the pattern this check exists to catch) would keep pushing the TTL forward on every new member and could grow that set unbounded, instead of clearing on a fixed 24-hour window.
 - **Rolling window** (template repetition): TTL is refreshed on every hit — deliberately *not* the NX pattern above. This key is a single fixed-size integer counter, not a growing set, so refreshing its own TTL carries none of the unbounded-growth risk NX exists to prevent here; "has this author established a durable pattern" should keep counting as long as the behavior continues, only decaying once they've genuinely stopped for a full day. A fixed NX-only TTL was tried first and found to actively cause the problem it was meant to solve: several genuinely continuous bots' counters all expired on the same 24-hour clock from their first post-deploy hit and reset to zero simultaneously, cycling them through a permanent "ramping back up" phase instead of ever settling above the threshold for good.
 
-Redis keys hash the template skeleton (SHA-1) rather than embedding the raw skeleton text — bounded key length, same reasoning as [Deduplication](Deduplication)'s `band_hashes` and `topicality.py`'s `ENTITY_KEY_MAX_LEN` (see [Configuration](Configuration) for the Redis-capacity guard these all coordinate with).
+Redis keys hash the template skeleton (SHA-1) rather than embedding the raw skeleton text — bounded key length, same reasoning as [Deduplication](Deduplication)'s `band_hashes` and [Topicality](Topicality)'s `TOPICALITY_ENTITY_KEY_MAX_LEN` (see [Configuration](Configuration) for the Redis-capacity guard these all coordinate with).
 
 ## Redis round-trips
 
-Each of the three Redis-backed checks batches its own read/write pair into a single pipelined call (`pipe.exec()`), the same pattern [Deduplication](Deduplication) and `topicality.py` use — three round trips per scored post, not up to six. Originally unbatched; every `incr`/`expire`/`sadd` was its own separate HTTP round trip to Upstash, a real cost at `PROCESSING_BATCH_SIZE` volume given Upstash's per-request latency and billing.
+Each of the three Redis-backed checks batches its own read/write pair into a single pipelined call (`pipe.exec()`), the same pattern [Deduplication](Deduplication) and [Topicality](Topicality) use — three round trips per scored post, not up to six. Originally unbatched; every `incr`/`expire`/`sadd` was its own separate HTTP round trip to Upstash, a real cost at `PROCESSING_BATCH_SIZE` volume given Upstash's per-request latency and billing.
+
+## Parameters
+
+All fifteen below are environment-configurable; the defaults are an empirically-validated configuration — **treat any change as unvalidated** until re-checked against real production data.
+
+- **`BOT_FILTER_VELOCITY_WINDOW_SECONDS`** (default `3600` = 1h) — the posting-velocity window.
+- **`BOT_FILTER_VELOCITY_THRESHOLD`** (default `15`) — posts/hour at which the velocity component maxes out. Must be at least 1 (validated at startup — it's used as a divisor).
+- **`BOT_FILTER_SELF_DUP_TTL_SECONDS`** (default `86400` = 24h) — how long self-duplication cluster-membership state lives. Matches [Deduplication](Deduplication)'s `DEDUP_BAND_TTL_SECONDS` by convention, not a shared constant or an enforced correctness requirement the way that one is against `RETENTION_HOURS` — just a "spiritually the same lifetime" choice.
+- **`BOT_FILTER_URL_DENSITY_CAP`** / **`BOT_FILTER_HASHTAG_DENSITY_CAP`** / **`BOT_FILTER_CAPS_RATIO_CAP`** (default `0.3` / `0.4` / `0.6`) — the density/ratio a post needs to reach for that lexical signal to fully max out. Each must be greater than 0 (validated at startup — all three are used as divisors, and a post scoring exactly zero of a signal would otherwise raise `ZeroDivisionError`).
+- **`BOT_FILTER_TEMPLATE_PREFIX_WORDS`** / **`BOT_FILTER_TEMPLATE_SUFFIX_WORDS`** (default `3` / `2`) — the skeleton window; see Template repetition above.
+- **`BOT_FILTER_TEMPLATE_REPEAT_TTL_SECONDS`** (default `86400` = 24h) — the rolling TTL for template-repeat counters; see Redis state and TTLs above.
+- **`BOT_FILTER_TEMPLATE_REPEAT_THRESHOLD`** (default `5`) — same-skeleton repeats from one author before the template component maxes out. Must be at least 1 (validated at startup — used as a divisor).
+- **`BOT_FILTER_VELOCITY_WEIGHT`** / **`BOT_FILTER_SELF_DUP_WEIGHT`** / **`BOT_FILTER_LEXICAL_WEIGHT`** / **`BOT_FILTER_TEMPLATE_WEIGHT`** (default `0.30` / `0.25` / `0.20` / `0.25`) — how the four components combine into `bot_score`.
+- **`BOT_FILTER_BOT_SCORE_THRESHOLD`** (default `0.5`) — the flag-as-bot cutoff; see Scoring above.
 
 ## How this evolves
 

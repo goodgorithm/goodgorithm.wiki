@@ -144,6 +144,34 @@ The confirmation threshold applied to a full MinHash-estimated Jaccard similarit
 
 How long dedup's Redis state (LSH bands, signatures, cluster mappings) lives. Must be at least `RETENTION_HOURS` in seconds — checked at startup, not just a "keep them in sync" convention — since a value *shorter* than actual retention would let a still-live post silently lose its dedup eligibility before it's deleted, a real correctness risk, not just a tidiness one.
 
+### Bot Filter
+
+See the [Bot Filter](Bot-Filter) page for the four scoring signals and the full reasoning behind each of these — this is a quick-reference summary only. **Treat any non-default value as unvalidated** until re-checked against real production data.
+
+#### `BOT_FILTER_VELOCITY_WINDOW_SECONDS` / `BOT_FILTER_VELOCITY_THRESHOLD` (optional, default `3600` / `15`)
+
+The posting-velocity window, and posts/hour within it at which the velocity component maxes out. The threshold must be at least 1 (validated at startup — it's used as a divisor).
+
+#### `BOT_FILTER_SELF_DUP_TTL_SECONDS` (optional, default `86400` = 24h)
+
+How long self-duplication cluster-membership state lives — matches [Deduplication](Deduplication)'s `DEDUP_BAND_TTL_SECONDS` by convention only, not an enforced correctness requirement the way that one is against `RETENTION_HOURS`.
+
+#### `BOT_FILTER_URL_DENSITY_CAP` / `BOT_FILTER_HASHTAG_DENSITY_CAP` / `BOT_FILTER_CAPS_RATIO_CAP` (optional, default `0.3` / `0.4` / `0.6`)
+
+The density/ratio a post needs to reach for that lexical spam signal to fully max out. Each must be greater than 0 (validated at startup — all three are used as divisors).
+
+#### `BOT_FILTER_TEMPLATE_PREFIX_WORDS` / `BOT_FILTER_TEMPLATE_SUFFIX_WORDS` (optional, default `3` / `2`)
+
+The skeleton window for template-repetition detection (see the [Bot Filter](Bot-Filter) page's Template repetition section).
+
+#### `BOT_FILTER_TEMPLATE_REPEAT_TTL_SECONDS` / `BOT_FILTER_TEMPLATE_REPEAT_THRESHOLD` (optional, default `86400` / `5`)
+
+The rolling TTL for template-repeat counters, and same-skeleton repeats from one author before the template component maxes out. The threshold must be at least 1 (validated at startup — it's used as a divisor).
+
+#### `BOT_FILTER_VELOCITY_WEIGHT` / `BOT_FILTER_SELF_DUP_WEIGHT` / `BOT_FILTER_LEXICAL_WEIGHT` / `BOT_FILTER_TEMPLATE_WEIGHT` / `BOT_FILTER_BOT_SCORE_THRESHOLD` (optional, default `0.30` / `0.25` / `0.20` / `0.25` / `0.5`)
+
+How the four components combine into `bot_score`, and the flag-as-bot cutoff.
+
 ### Topicality
 
 See the [Topicality](Topicality) page for the algorithm itself and the full reasoning behind each of these — this is a quick-reference summary only. **Treat any non-default value as unvalidated** until re-checked against a real production sample.
