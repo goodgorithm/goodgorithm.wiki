@@ -72,6 +72,16 @@ The `/health` handler: an actual `checkDatabaseConnection()` call (see [db.ts](A
 
 `VERSION` reads `GIT_COMMIT_SHA` first, falling back to `RAILWAY_GIT_COMMIT_SHA`, then `"unknown"`. Railway only auto-populates `RAILWAY_GIT_COMMIT_SHA` for deploys it triggers itself via its native GitHub integration — this repo instead deploys via `railway up` from GitHub Actions (`railway-deploy.sh`), which Railway doesn't treat as a "GitHub-triggered" deploy even though the service's source is configured with a repo/branch, so that variable is never actually populated in practice today. `GIT_COMMIT_SHA` is set explicitly by `railway-deploy.sh` from GitHub Actions' `$GITHUB_SHA` before each deploy to make this work regardless; `RAILWAY_GIT_COMMIT_SHA` is kept as a fallback in case the deploy mechanism ever reverts to Railway's native trigger. `"unknown"` covers everywhere neither is set (local dev). See CLAUDE.md's Versioning & migration section for *why* the version needs to be observable at all (the same non-atomic multi-service deploy skew that motivates `pipeline_version`).
 
+## `types.ts`
+
+The canonical shapes `api/`'s HTTP responses actually return — every route/parsing module imports these instead of defining them inline. See CLAUDE.md's `api/` ↔ `web/` contract section for the mechanism that keeps `web/`'s copy (`web/src/api/types.generated.ts`) in sync: it's generated from this file by `scripts/sync-api-types.mjs`, comments included, not hand-duplicated — **run that script after touching this file**, or CI's `web-tests` job will catch the drift and fail. (Confirmed directly this pass: the sync script copies comments too, not just type shapes — a comment-only edit here still produces a real diff in the generated file.)
+
+`FeedRow` (in [db.ts](API-Internals#dbts)) and `FeedPost` (here) are deliberately separate types for the same conceptual post — see that section for why.
+
+### What happens when `CATEGORIES` and the DB disagree
+
+`CATEGORIES` is hand-duplicated in three independently-deployable places (`processing/src/pipeline_stages/taxonomy.py`, this file, and `web/`'s generated mirror of it) — see CLAUDE.md's Category taxonomy section for why there's no DB `CHECK` constraint tying them together. The practical effect for this file specifically: `Category` is a TypeScript union of the current 8 values, but nothing stops `processed_posts.category` from holding a value outside that set (a new category `processing/` starts writing before `api/`'s copy of `CATEGORIES` is updated, for instance) — such a row still flows straight through an unfiltered `/feed` response with no crash, since there's no output-side schema check. It only becomes visible as an error when that value is used in a `?category=` *filter* — `feedQuerySchema`'s AJV `enum` (see [feed.ts](API-Internals#routesfeedts)) correctly 400s a category it doesn't recognize yet.
+
 ## How this evolves
 
 This page describes `api/` as it actually reads today, not a permanent contract. If this page and the code ever disagree, trust the code, and tell us — that means this page is stale.
