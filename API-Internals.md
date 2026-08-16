@@ -47,6 +47,31 @@ Runs an actual `SELECT 1`, not a "the process is still alive" check — `/health
 - **`DB_POOL_MAX_SIZE`** (default `5`) — `postgres.js` connection pool size.
 - **`HEALTH_CHECK_TIMEOUT_MS`** (default `3000`) — how long `/health`'s DB check waits before giving up and reporting unreachable.
 
+## `routes/feed.ts`
+
+The `/feed` handler: validates the query string, fetches one extra row beyond `limit` to know whether a next page exists without a second query, and assembles each `FeedPost` from a `db.ts` row plus `attachments.ts`'s output.
+
+### Schema-level validation, not hand-rolled checks
+
+`limit`/`category` are validated by Fastify's AJV integration via `feedQuerySchema`, not manual `if` checks in the handler — an out-of-range `limit` or an unrecognized `category` value never reaches the handler body at all, returning a `400` before `fetchFeed` (or anything else) runs. `category`'s `enum` is `CATEGORIES` itself (from `types.ts`), so the valid-category list only ever needs to change in one place.
+
+### The "fetch one extra row" pagination trick
+
+`fetchFeed(limit + 1, ...)` fetches one more row than the page size; if that extra row exists (`rows.length > limit`), there's a next page, and the cursor for it is built from the *last row actually returned* (`page[page.length - 1]`, not the extra row). This answers "is there a next page?" without a separate `COUNT` query or a second round trip.
+
+### Parameters
+
+- **`FEED_LIMIT_MAX`** (default `100`) — the schema's `maximum` for `?limit=`.
+- **`FEED_LIMIT_DEFAULT`** (default `20`) — the schema's `default`, and the handler's own fallback if `request.query.limit` is somehow still unset.
+
+## `routes/health.ts`
+
+The `/health` handler: an actual `checkDatabaseConnection()` call (see [db.ts](API-Internals#dbts)), plus a `version` field.
+
+### Two commit-SHA env vars, for one deploy-mechanism quirk
+
+`VERSION` reads `GIT_COMMIT_SHA` first, falling back to `RAILWAY_GIT_COMMIT_SHA`, then `"unknown"`. Railway only auto-populates `RAILWAY_GIT_COMMIT_SHA` for deploys it triggers itself via its native GitHub integration — this repo instead deploys via `railway up` from GitHub Actions (`railway-deploy.sh`), which Railway doesn't treat as a "GitHub-triggered" deploy even though the service's source is configured with a repo/branch, so that variable is never actually populated in practice today. `GIT_COMMIT_SHA` is set explicitly by `railway-deploy.sh` from GitHub Actions' `$GITHUB_SHA` before each deploy to make this work regardless; `RAILWAY_GIT_COMMIT_SHA` is kept as a fallback in case the deploy mechanism ever reverts to Railway's native trigger. `"unknown"` covers everywhere neither is set (local dev). See CLAUDE.md's Versioning & migration section for *why* the version needs to be observable at all (the same non-atomic multi-service deploy skew that motivates `pipeline_version`).
+
 ## How this evolves
 
 This page describes `api/` as it actually reads today, not a permanent contract. If this page and the code ever disagree, trust the code, and tell us — that means this page is stale.

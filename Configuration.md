@@ -335,3 +335,11 @@ How long `/health`'s database check waits before giving up and reporting the dat
 ### `PORT` (optional, default `3000`)
 
 The port the Fastify server listens on.
+
+### `FEED_LIMIT_MAX` / `FEED_LIMIT_DEFAULT` (optional, default `100` / `20`)
+
+The `maximum` and `default` for `/feed`'s `?limit=` query parameter, enforced by Fastify's schema validation (an out-of-range value 400s before the handler runs). See the [API Internals](API-Internals#routesfeedts) page.
+
+### `GIT_COMMIT_SHA` / `RAILWAY_GIT_COMMIT_SHA` (optional)
+
+The running deployment's commit SHA, reported by `/health`. `GIT_COMMIT_SHA` is set explicitly by `railway-deploy.sh`; `RAILWAY_GIT_COMMIT_SHA` is Railway's own auto-populated variable, currently unused in practice since this repo doesn't deploy via Railway's native GitHub trigger. See the [API Internals](API-Internals#routeshealthts) page.
