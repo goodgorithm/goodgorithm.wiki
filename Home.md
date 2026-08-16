@@ -15,6 +15,7 @@ For code, issues, and contributing, see the [GitHub repo](https://github.com/goo
 - **[Deduplication](Deduplication)** — how near-duplicate detection actually works (MinHash, LSH banding, Jaccard confirmation), explained from scratch, plus every tuning parameter.
 - **[Bot Filter](Bot-Filter)** — the four bot/spam signals, their weights, and the Redis state behind them.
 - **[Topicality](Topicality)** — how TF-IDF salience and entity-burst detection combine to score newsworthiness, explained from scratch, plus every tuning parameter.
+- **[Categorization](Categorization)** — how a post gets assigned one of the 8 categories: the trained classifier, its keyword-matching fallback, and why neither has env-configurable tunables.
 - **[Configuration](Configuration)** — every environment-variable-driven tunable across the services: what it controls, and why the default is what it is.
 - **[Bluesky Protocol](Bluesky-Protocol)** — the AT Protocol / Bluesky concepts this codebase touches (AT-URIs, facets, moderation labels, event-stream framing, Jetstream), with links to the official specs.
 - **[Mastodon](Mastodon)** — how polled instances are chosen, the account opt-out fields we respect, and the content-rendering quirks we work around.

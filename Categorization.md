@@ -1,0 +1,49 @@
+# Categorization
+
+How a post gets assigned one of the 8 categories (`science_technology`, `sports`, `health_fitness`, `arts_culture`, `learning_education`, `food_dining`, `travel_adventure`, `gaming`) that `/feed`'s `?category=` filter and `web/`'s category selector use. This page covers the *mechanism* — `processing/src/pipeline_stages/category_model.py` and `taxonomy.py`. For *why* these 8 categories, why a trained classifier replaced the original keyword-only version, and why some categories (`animals`, `kindness_community`, `environment_nature`) were dropped entirely, see `CLAUDE.md`'s Category filtering section — that history isn't repeated here.
+
+## Two paths, one process-wide choice
+
+Exactly the same shape as [sentiment scoring](Pipeline-Internals#sentimentpy): a trained model if it loads, a simpler rule-based fallback if it doesn't, decided once per process and never revisited mid-run.
+
+- **`category_model.py`** — a TF-IDF + one-vs-rest logistic regression classifier, trained on a trimmed subset of `cardiffnlp/tweet_topic_multi` and exported to ONNX (`training/category_classifier.ipynb`; see the `release-category-classifier` skill to train/publish a new version). This is the primary mechanism when available.
+- **`taxonomy.py`** — a hand-curated keyword/phrase lookup table. The whole-process fallback for when the classifier can't load at all (R2 unconfigured, network error, nothing published yet) — the direct parallel to VADER's role for the sentiment CNN.
+
+`category_model.categorize()` attempts `load_model()` exactly once, on its first call in a process's lifetime (`_load_attempted` gate, same pattern as `sentiment.py`'s `_load_attempted`). `CATEGORY_METHOD` (`"tfidf_lr_v1"` or `"keyword_v1"`) is stored on every scored post, so a mixed-history feed is always auditable after the fact.
+
+## Label-order-mismatch validation
+
+A model's ONNX graph declares its output width, but nothing statically guarantees that width's *order* matches `config.json`'s declared `labels` list — a corrupted or hand-edited `config.json` published after training would load without error and then confidently mislabel every post, a silent-wrong-answer failure a shape check alone wouldn't catch.
+
+`load_model()` guards against this with a one-time smoke-test inference call right after loading — run `"smoke test"` through the model, and confirm the *actual* output width matches `len(labels)`. If they disagree, the load is treated as a failure (same as an R2 network error) and the process falls back to `taxonomy.py` for its whole lifetime, logged once.
+
+## Confidence threshold
+
+Unlike `sentiment.py` (no threshold — every post gets a score), the classifier only assigns a category if its top class's probability clears `confidence_threshold`, a value published *inside* `config.json` alongside the model itself, not a local constant or env var. Below threshold, `categorize()` returns `None` — "no confident category," the same semantic outcome as `taxonomy.py` matching nothing. This lives with the model version specifically so a retrained model can ship its own recalibrated threshold without a code or config change on the `processing/` side.
+
+## Why category_model.py has no tunable env vars
+
+`sentiment.py`, `dedup.py`, `bot_filter.py`, and `topicality.py` all have thresholds baked into `processing/`'s own code, which is why those got `{MODULE}_*` env vars. `category_model.py` has no equivalent — its one tunable number (`confidence_threshold`) is data that ships with the trained model, resolved at load time, not a code-level constant. There's nothing here to env-configure.
+
+## Why taxonomy.py's term lists aren't env vars either
+
+`CATEGORY_TERMS`, `CATEGORY_PHRASES`, and `CATEGORY_PRIORITY` are large curated data structures (dozens of terms across 8 categories), not simple numeric knobs — putting them behind env vars wouldn't make them easier to tune, just harder to review (no diff, no code review trail for a moderation-adjacent list). They also encode the same 8-category set that's already hand-duplicated by necessity across `processing/`, `api/`, and `web/` (see `CLAUDE.md`'s Category taxonomy section) — a deliberate, existing design this doesn't try to change.
+
+## taxonomy.py's two matching modes
+
+The pipeline's TF-IDF `top_terms` (see [Topicality](Topicality)) are unigrams only — changing that would touch the live ranking signal, out of scope for a fallback categorizer. That means a category signal that's only unambiguous as a phrase — "farmers market," "video game" — can never appear whole in `top_terms`; only "farmers" and "market" separately, each too generic on its own to safely match. So `taxonomy.py` runs two independent checks and sums their hits:
+
+- **`CATEGORY_TERMS`** — single words, matched via set intersection against `entities ∪ top_terms`.
+- **`CATEGORY_PHRASES`** — multi-word phrases, matched as substrings against the post's own normalized text directly (not `top_terms`, which wouldn't contain them).
+
+## Scoring and tie-break
+
+For each of the 8 categories, `categorize()` sums term hits and phrase hits into one integer score. The category with the highest score wins; a tie is broken by `CATEGORY_PRIORITY`'s fixed order (roughly: how much a category benefits from unambiguous vocabulary vs. common words that could plausibly appear elsewhere). A post that scores zero across every category returns `None` — expected for a large share of posts, not a bug; `None` just means this post doesn't show up under any `?category=` filter.
+
+## Batching — not yet done, but not architecturally blocked either
+
+Unlike `sentiment.py`'s CNN — whose published ONNX export has a **hard-fixed batch dimension of 1** (`torch.onnx.export` with no `dynamic_axes`) — the category classifier's export uses `skl2onnx`'s `StringTensorType([None, 1])`, a genuinely dynamic first dimension (confirmed directly against `training/category_classifier.ipynb`'s export cell). `_categorize_with_model` still runs one inference call per post today, same as `score_sentiment`, but here that's just how the code is currently written, not a constraint imposed by the model artifact itself — batching this within `run_cycle`'s per-post loop is a real, viable future optimization, not something that would require retraining/republishing.
+
+## How this evolves
+
+This page describes `category_model.py`/`taxonomy.py` as they actually read today, not a permanent contract. If this page and the code ever disagree, trust the code, and tell us — that means this page is stale.
