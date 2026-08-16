@@ -118,6 +118,12 @@ How often `network_detector.detect_clusters()` runs — a full-table aggregate o
 
 `content_filter.py`'s own copy of the env var documented in full under `ingestion/` above — same name, independently read here for the self-applied-label check (not the moderation-stream check `ingestion/` does). Set it in both services to keep them in sync; Railway won't do that automatically.
 
+### Data retention
+
+#### `RETENTION_HOURS` (optional, default `24`)
+
+How long `raw_posts` (and, via cascade, `processed_posts`) are kept before `cleanup_old_data()` deletes them — an alpha-stage storage cap, not a correctness requirement itself. Several other TTLs are keyed off this window by convention (see `CLAUDE.md`'s Data retention section) — most importantly `DEDUP_BAND_TTL_SECONDS` below, which `pipeline.py` actively checks against this at startup, refusing to start if dedup state would expire first.
+
 ### Deduplication
 
 See the [Deduplication](Deduplication) page for the algorithm itself and the full reasoning behind each of these — this is a quick-reference summary only. **Treat any non-default value as unvalidated** until re-checked against real near-duplicate pairs.
@@ -136,4 +142,4 @@ The confirmation threshold applied to a full MinHash-estimated Jaccard similarit
 
 #### `DEDUP_BAND_TTL_SECONDS` (optional, default `86400` = 24h)
 
-How long dedup's Redis state (LSH bands, signatures, cluster mappings) lives. Matches `processing/`'s data-retention window by convention, not a shared constant — if this ever ends up *shorter* than actual retention, a still-live post could silently lose its dedup eligibility before it's deleted, which is a real correctness risk, not just a tidiness one.
+How long dedup's Redis state (LSH bands, signatures, cluster mappings) lives. Must be at least `RETENTION_HOURS` in seconds — checked at startup, not just a "keep them in sync" convention — since a value *shorter* than actual retention would let a still-live post silently lose its dedup eligibility before it's deleted, a real correctness risk, not just a tidiness one.
