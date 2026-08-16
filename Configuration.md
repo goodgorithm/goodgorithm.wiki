@@ -126,6 +126,18 @@ See the [Pipeline Internals](Pipeline-Internals#quote_resolverpy) page's `quote_
 
 Per-batch HTTP timeout for calls to Bluesky's public AppView (`getPosts`). `APPVIEW_BASE` and `GET_POSTS_MAX_URIS` are deliberately not env vars — the former is Bluesky's own canonical AppView URL, the latter is `getPosts`' documented max URIs per call; neither is something this project chooses.
 
+### Language filter
+
+See the [Pipeline Internals](Pipeline-Internals#language_filterpy) page's `language_filter.py` section for the load-once/fastText mechanics, and CLAUDE.md's Non-English content filtering section for why this exists and which posts it runs on.
+
+#### `LANGUAGE_FILTER_CONFIDENCE_THRESHOLD` (optional, default `0.3`)
+
+Minimum confidence for a post to actually be excluded as non-English — an inconclusive read below this is kept, not excluded.
+
+#### `LANGUAGE_FILTER_FETCH_TIMEOUT_SECONDS` (optional, default `30`)
+
+Timeout for the one-time fastText model download.
+
 ### Thumbnail resolution
 
 See the [Thumbnail Resolution](Thumbnail-Resolution) page for the SSRF-defense mechanics and full reasoning. **Treat any non-default value as unvalidated.**

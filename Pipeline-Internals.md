@@ -154,6 +154,24 @@ Resolves a Bluesky quote-post's own text/author for display. See CLAUDE.md's Pos
 - **`QUOTE_RESOLVER_REQUEST_TIMEOUT_SECONDS`** (default `10`) — per-batch HTTP request timeout. See [Configuration](Configuration).
 - **`APPVIEW_BASE`** / **`GET_POSTS_MAX_URIS`** — deliberately *not* env-configurable. `APPVIEW_BASE` is Bluesky's own canonical public AppView URL, not an operator-tunable setting (same treatment as `ingestion/`'s Jetstream URL); `GET_POSTS_MAX_URIS` is a fact about Bluesky's API, not a value this project chooses.
 
+## `language_filter.py`
+
+Detects whether a post's own text is confidently non-English, for the posts where a source-reported language tag can't be fully trusted. See CLAUDE.md's Non-English content filtering section and the [Content Policy](Content-Policy) page's Non-English content section for *why* this exists, which posts it runs on, and why it's deliberately not extended to Bluesky's tagged posts — this section only covers the mechanism.
+
+### Load-once-per-process, same shape as sentiment.py
+
+`_get_model` fetches Meta's pretrained `lid.176` model from its stable public CDN on first use, caches it at `tempfile.gettempdir()` so a warm process doesn't re-fetch it, and loads it once — a `_load_failed` gate means a failed load is never retried within the same process. If the model never loads (network failure, etc.), `detect_language` returns `("", 0.0)` for everything and `is_non_english` becomes a permanent no-op for that process's lifetime — the same "best-effort, degrade gracefully rather than crash" shape as `sentiment.py`'s CNN-load-falls-back-to-VADER pattern, except there's no secondary model here to fall back to; the hard-exclude gate itself just stops firing.
+
+### Bypassing FastText.py's own `predict()` wrapper
+
+`detect_language` calls the underlying pybind11 binding's `predict()` directly (`model.f.predict(...)`) instead of going through `fasttext`'s own Python wrapper. That wrapper's final `np.array(probs, copy=False)` conversion raises under numpy>=2.0 (this project's pinned floor) — a known, unfixed issue in the unmaintained `fasttext`/`fasttext-wheel` packages. The underlying binding already returns plain Python `(probability, label)` tuples, so calling it directly avoids numpy for this one call entirely without changing anything about the actual prediction.
+
+### Parameters
+
+- **`LANGUAGE_FILTER_CONFIDENCE_THRESHOLD`** (default `0.3`) — the minimum confidence for `is_non_english` to actually exclude; below this, an inconclusive read is treated as "not enough signal," not "assume non-English." See [Configuration](Configuration).
+- **`LANGUAGE_FILTER_FETCH_TIMEOUT_SECONDS`** (default `30`) — timeout for the one-time model download.
+- **`MODEL_URL`** — deliberately *not* an env var. It's a version pin baked into code, same treatment `pyproject.toml` gives `en_core_web_sm`'s wheel URL — upgrading the model version is a code change, not a config flip.
+
 ## How this evolves
 
 This page describes the code as it actually reads today, not a permanent contract — thresholds, stage order, and even which stages exist will keep shifting as the pipeline matures. If this page and the code ever disagree, trust the code, and tell us — that means this page is stale.
