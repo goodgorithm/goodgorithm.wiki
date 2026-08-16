@@ -4,6 +4,34 @@ A deeper, implementation-level companion to the [Algorithm](Algorithm) page. Tha
 
 Feature-level policy reasoning — why a hashtag gets excluded, why a language gets filtered, why a category exists — stays on the [Content Policy](Content-Policy) page and in the repo's `CLAUDE.md`. This page only covers how the code itself is put together, not the policy behind any individual check.
 
+## `main.py`
+
+The process entrypoint: parses CLI args (each backed by an env var default, documented on [Configuration](Configuration)), calls `config.validate()`, registers a `SIGTERM` handler, then either runs one cycle and exits (`--once`, used by local testing and the `--once`-driven CI/dev flow) or loops until shutdown.
+
+### Three independently-throttled cadences, one shared pattern
+
+`run_cycle` itself runs every loop iteration, but `enforce_redis_capacity()`, `refresh_rankings()`, and `network_detector`'s cluster detection each run far less often, on their own interval (`--redis-guard-interval`, `--refresh-interval`, `--network-detection-interval`). All three use the same shape: a `last_X_time` timestamp compared against `time.monotonic()` (monotonic specifically — immune to system clock adjustments, which a wall-clock comparison over a long-lived process wouldn't be), updated only when that stage actually runs. This is deliberately three independent timers, not one shared "heavy work" interval — each stage has a different real cost/staleness trade-off (see [Configuration](Configuration)'s Redis capacity, Cycle cadence, and Coordinated network detection entries for each one's own reasoning), and coupling them would force a single compromise value across three unrelated concerns.
+
+### Shutdown is cooperative, not immediate
+
+`_handle_sigterm` just sets a module-level flag; the loop checks it between cycles (after `heartbeat.ping`, before sleeping) rather than interrupting mid-cycle. A `SIGTERM` arriving mid-`run_cycle` lets that cycle finish and upsert its batch before the process exits, rather than abandoning partially-scored posts.
+
+### Heartbeat placement
+
+`heartbeat.ping(config.HEARTBEAT_URL_PROCESSING)` is the last thing in the loop body, reached only if every stage above it completed without raising — deliberately outside any try/except. See `CLAUDE.md`'s Monitoring & observability section for why: an unhandled exception crashing the process before that line *is* the missed-ping signal the monitor needs to see.
+
+## `config.py`
+
+Every cross-cutting environment variable this service reads, loaded once at import time (`load_dotenv()` then plain `os.environ.get()` calls — no lazy re-reading, no caching layer to think about). This is where a value lives if it's genuinely account/plan-level (credentials, `REDIS_MAX_BYTES`) or threaded across more than one module (`REDIS_MAX_BYTES`/`REDIS_SOFT_LIMIT_RATIO` into `infra/redis_guard.py` via `pipeline.py`) — a tunable used only within one `pipeline_stages/`/`infra/` file stays local to that file instead (its own `{MODULE}_*` env var), which is why most of this sweep's env-var additions landed in the module itself, not here.
+
+### `validate()` is called explicitly, not at import time
+
+Only `main.py` (and any other real entrypoint) calls `config.validate()`, which fails fast (prints to stderr, `sys.exit(1)`) if `DATABASE_URL`/`UPSTASH_REDIS_REST_URL`/`UPSTASH_REDIS_REST_TOKEN` are missing. Importing `config` itself never raises on missing credentials — this is deliberate, not an oversight: modules that only need the credential-free parts of the codebase (e.g. `dedup.py`'s pure MinHash math, exercised directly by unit tests) can be imported and tested without every real credential set, which is exactly how this test suite runs without a live Postgres/Redis/R2 connection.
+
+### `r2_configured()`
+
+A single `bool(...)` check across all four R2 credentials, used by `sentiment.py`/`category_model.py` to decide whether attempting an R2 model load is even worth trying — R2 being unconfigured is a normal, expected state (falls back to VADER/the keyword taxonomy), not an error condition.
+
 ## `pipeline.py`
 
 ### `run_cycle(batch_size)`
@@ -59,7 +87,7 @@ Deletes `raw_posts` past the retention cutoff every single cycle — safe to run
 
 ### `PIPELINE_VERSION`
 
-Recorded on every upserted row. See `CLAUDE.md`'s Versioning & migration section for what it's for and exactly when to bump it.
+Recorded on every upserted row. See `CLAUDE.md`'s Versioning & migration section for what it's for and exactly when to bump it. Deliberately not an env var, unlike most constants elsewhere in this sweep — it has to match what the deployed code actually does, not be independently configurable per environment.
 
 ## `content_filter.py`
 

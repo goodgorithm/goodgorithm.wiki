@@ -124,6 +124,8 @@ HTTP timeout for the heartbeat ping request itself.
 
 ### Cycle cadence
 
+See the [Pipeline Internals](Pipeline-Internals#mainpy) page's `main.py` section for the shared throttling pattern these all use.
+
 #### `PROCESSING_BATCH_SIZE` (optional, default `500`)
 
 How many unprocessed posts `run_cycle` fetches and scores in one pass. Larger batches amortize per-cycle overhead (TF-IDF fit, DB round trips) better but hold more state in memory per cycle and delay everything after the first post in the batch from reaching `refresh_rankings`.
