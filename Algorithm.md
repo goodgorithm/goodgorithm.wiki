@@ -2,6 +2,8 @@
 
 This walks through exactly what happens to a post between the moment it's ingested and the moment it might appear in the ranked feed — every stage, every threshold, in the order they actually run. It's the mechanism behind the "no engagement signals, no LLM" claims on the [Mission](Mission) page.
 
+For the function-level detail behind the scoring stages below — the exact order `processing/`'s pipeline runs its checks in, and why — see [Pipeline Internals](Pipeline-Internals).
+
 **Ingestion → Dedup → Bot filter → Topicality → Sentiment → Base score → Ranking (MMR) → API**
 
 ## 1. Ingestion

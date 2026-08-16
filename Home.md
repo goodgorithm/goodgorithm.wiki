@@ -11,6 +11,7 @@ For code, issues, and contributing, see the [GitHub repo](https://github.com/goo
 
 ## Dev
 
+- **[Pipeline Internals](Pipeline-Internals)** — a deeper, implementation-level companion to the Algorithm page: the actual function-by-function structure of `processing/`'s pipeline, for anyone about to modify it.
 - **[Configuration](Configuration)** — every environment-variable-driven tunable across the services: what it controls, and why the default is what it is.
 - **[Bluesky Protocol](Bluesky-Protocol)** — the AT Protocol / Bluesky concepts this codebase touches (AT-URIs, facets, moderation labels, event-stream framing, Jetstream), with links to the official specs.
 - **[Mastodon](Mastodon)** — how polled instances are chosen, the account opt-out fields we respect, and the content-rendering quirks we work around.
