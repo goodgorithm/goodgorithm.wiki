@@ -56,6 +56,32 @@ Dead-man's-switch ping URL (e.g. a Healthchecks.io check) and how often to check
 
 ## `processing/`
 
+### `DATABASE_URL` (required)
+
+Postgres connection string. Checked by `config.validate()` before the service starts — the same required-credentials pattern as `ingestion/`.
+
+### `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` (required)
+
+Upstash's REST API credentials, not the raw `redis://` protocol. Every ephemeral/TTL'd piece of state this service keeps — dedup's LSH bands and MinHash signatures, bot-filter's velocity/self-dup tracking, topicality's entity-burst counters — lives here; Postgres holds every durable result.
+
+### `REDIS_MAX_BYTES` (optional, default `1073741824` = 1GB) / `REDIS_GUARD_INTERVAL_SECONDS` (optional, default `30`)
+
+`REDIS_MAX_BYTES` is the Upstash plan's byte cap for this environment — an account/plan fact, not something derivable from code, and can change independently of a deploy. `REDIS_GUARD_INTERVAL_SECONDS` is how often the main loop checks Redis's own reported usage against that cap and proactively clears expendable state (short-lived entity-burst counters, bot-filter's secondary self-dup signal — never dedup's own state, losing that would let duplicates back into the feed unnoticed) once usage crosses 85% of it, instead of writing blind until Upstash rejects a write outright and crashes the process.
+
+The check was originally unthrottled, running on every loop iteration — as often as every `PROCESSING_BACKLOG_BUFFER_SECONDS` under a real backlog. Redis usage is driven by steady write volume, not something that spikes meaningfully within a few seconds, so checking that often bought no real safety margin over checking every 30s — just extra Upstash request volume.
+
+### `R2_ACCOUNT_ID` / `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_BUCKET_NAME` (optional, all four or none)
+
+Cloudflare R2 credentials for the trained-model registry (sentiment CNN, category classifier). Absence just means `sentiment.py` falls back to VADER and `category_model.py` falls back to `taxonomy.py`'s keyword matcher — it should never block the rest of the service from starting.
+
+### `SENTIMENT_MODEL_VERSION` / `CATEGORY_MODEL_VERSION` (optional)
+
+Pins the exact model version to load instead of resolving R2's `latest.json` pointer — used for a controlled rollout or a rollback (see the `release-sentiment-model`/`release-category-classifier` skills). Unset resolves to whatever's currently marked latest.
+
+### `HEARTBEAT_URL_PROCESSING` (optional)
+
+Dead-man's-switch ping URL (e.g. a Healthchecks.io check), pinged once per fully successful processing cycle — placed after every stage in the loop completes without raising, since an unhandled exception crashing the process before that point *is* the missed-ping signal the monitor needs to see (see the [Infrastructure](Infrastructure) page's Monitoring section).
+
 ### `PROCESSING_BATCH_SIZE` (optional, default `500`)
 
 How many unprocessed posts `run_cycle` fetches and scores in one pass. Larger batches amortize per-cycle overhead (TF-IDF fit, DB round trips) better but hold more state in memory per cycle and delay everything after the first post in the batch from reaching `refresh_rankings`.
@@ -73,7 +99,3 @@ How often `refresh_rankings()` re-runs MMR ranking over the eligible window, thr
 ### `NETWORK_DETECTION_INTERVAL_SECONDS` (optional, default `3600`)
 
 How often `network_detector.detect_clusters()` runs — a full-table aggregate over `raw_posts` looking for coordinated-bot-network patterns (see the [Content Policy](Content-Policy) page's spam/bots section). Structurally heavier than a normal cycle, and looking for a slow-forming pattern rather than something needing near-real-time freshness — throttled far less frequently than ranking refresh above.
-
-### `REDIS_GUARD_INTERVAL_SECONDS` (optional, default `30`)
-
-How often the main loop checks Redis's own reported usage and proactively clears expendable data if it's crossed the capacity threshold (`redis_guard.enforce`, see `REDIS_MAX_BYTES` above). Originally ran on every loop iteration — as often as every `PROCESSING_BACKLOG_BUFFER_SECONDS` under a real backlog — before being throttled the same way as `REFRESH_RANKINGS_INTERVAL_SECONDS`: Redis usage is driven by steady write volume from dedup/bot-filter/topicality, not something that can spike meaningfully within a few seconds, so checking on every single iteration bought no real safety margin over checking every 30s, just extra Upstash request volume.
