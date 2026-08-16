@@ -40,9 +40,9 @@ The pipeline's TF-IDF `top_terms` (see [Topicality](Topicality)) are unigrams on
 
 For each of the 8 categories, `categorize()` sums term hits and phrase hits into one integer score. The category with the highest score wins; a tie is broken by `CATEGORY_PRIORITY`'s fixed order (roughly: how much a category benefits from unambiguous vocabulary vs. common words that could plausibly appear elsewhere). A post that scores zero across every category returns `None` — expected for a large share of posts, not a bug; `None` just means this post doesn't show up under any `?category=` filter.
 
-## Batching — not yet done, but not architecturally blocked either
+## Batching
 
-Unlike `sentiment.py`'s CNN — whose published ONNX export has a **hard-fixed batch dimension of 1** (`torch.onnx.export` with no `dynamic_axes`) — the category classifier's export uses `skl2onnx`'s `StringTensorType([None, 1])`, a genuinely dynamic first dimension (confirmed directly against `training/category_classifier.ipynb`'s export cell). `_categorize_with_model` still runs one inference call per post today, same as `score_sentiment`, but here that's just how the code is currently written, not a constraint imposed by the model artifact itself — batching this within `run_cycle`'s per-post loop is a real, viable future optimization, not something that would require retraining/republishing.
+Unlike `sentiment.py`'s CNN — whose published ONNX export has a **hard-fixed batch dimension of 1** (`torch.onnx.export` with no `dynamic_axes`) — the category classifier's export uses `skl2onnx`'s `StringTensorType([None, 1])`, a genuinely dynamic first dimension (confirmed directly against `training/category_classifier.ipynb`'s export cell). So `run_cycle` calls `category_model.categorize_batch(kept_posts, topicality_results)` once per cycle instead of looping `categorize()` per post — one ONNX inference call for the whole batch, same shape as [Topicality](Topicality)'s batched spaCy pass. `categorize()`/`_categorize_with_model` remain as single-post wrappers around the batch primitives (`categorize_batch`/`_categorize_with_model_batch`), matching `extract_entities_typed`'s relationship to `extract_entities_typed_batch`.
 
 ## How this evolves
 
