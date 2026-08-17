@@ -131,9 +131,9 @@ Text goes through `sentiment_model.tokenize()`/`sentiment_model.encode()` (the s
 
 The single `[-1, 1]` score is `P(positive) - P(negative)`, deliberately not `P(positive)` alone: a post the model is genuinely unsure about (high `P(neutral)`, low `P(positive)`/`P(negative)`) and a post the model finds genuinely conflicting (roughly equal `P(positive)`/`P(negative)`, low `P(neutral)`) both net a score near zero — collapsing two different kinds of "not clearly positive" into the same low-magnitude signal, which is the right behavior for a ranking input that only needs "how positive," not "how certain."
 
-### Not currently batched, unlike topicality's spaCy pass
+### Batching
 
-`score_sentiment` runs one ONNX inference call per post, not one call for the whole cycle — unlike `topicality.py`'s spaCy NER pass (see the [Topicality](Topicality) page's Batch processing section). This isn't leftover-to-fix inconsistency: the currently-published model's ONNX graph was exported with a **fixed batch dimension of 1** (`torch.onnx.export` with no `dynamic_axes` in `training/sentiment_cnn.ipynb`), so it literally cannot accept more than one post per inference call today. Batching this would mean changing the training notebook's export step to declare a dynamic batch axis, then training and publishing a new model version via the `release-sentiment-model` skill — a model-release change, not a code cleanup.
+`run_cycle` calls `sentiment.score_sentiment_batch(kept_posts)` once per cycle instead of looping `score_sentiment()` per post — one ONNX inference call for the whole batch, same shape as `topicality.py`'s batched spaCy pass (see the [Topicality](Topicality) page's Batch processing section) and `category_model.py`'s `categorize_batch` (see the [Categorization](Categorization) page's Batching section). Viable as of issue #52: the published model's ONNX graph now declares a dynamic batch dimension (`torch.onnx.export`'s `dynamic_axes` in `training/sentiment_cnn.ipynb`) — before that, it was hard-fixed at batch=1, and the fix required training and publishing a new model version, not just a code change. `score_sentiment()`/`_score_with_cnn` remain as single-post wrappers around the batch primitives (`score_sentiment_batch`/`_score_with_cnn_batch`), matching `categorize_batch`'s relationship to `categorize()`.
 
 ## `context_dependency.py`
 
