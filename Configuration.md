@@ -260,9 +260,13 @@ Word-window size for the shingles similarity is measured over.
 
 The confirmation threshold applied to a full MinHash-estimated Jaccard similarity, once LSH banding has already produced a candidate pair.
 
+#### `DEDUP_URL_JACCARD_THRESHOLD` (optional, default `0.2`)
+
+Lower confirmation threshold applied only to candidates reached via a shared normalized source URL rather than an LSH band match (issue #53) — catches cross-account syndication/campaign networks reposting the same link whose surrounding text falls short of `DEDUP_JACCARD_THRESHOLD`. See the [Deduplication](Deduplication) page's "second candidate path" section for the empirical basis behind `0.2`.
+
 #### `DEDUP_BAND_TTL_SECONDS` (optional, default `86400` = 24h)
 
-How long dedup's Redis state (LSH bands, signatures, cluster mappings) lives. Must be at least `RETENTION_HOURS` in seconds — checked at startup, not just a "keep them in sync" convention — since a value *shorter* than actual retention would let a still-live post silently lose its dedup eligibility before it's deleted, a real correctness risk, not just a tidiness one.
+How long dedup's Redis state (LSH bands, URL index, signatures, cluster mappings) lives. Must be at least `RETENTION_HOURS` in seconds — checked at startup, not just a "keep them in sync" convention — since a value *shorter* than actual retention would let a still-live post silently lose its dedup eligibility before it's deleted, a real correctness risk, not just a tidiness one.
 
 ### Bot Filter
 
