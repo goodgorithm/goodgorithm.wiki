@@ -1,6 +1,6 @@
 # Categorization
 
-How a post gets assigned one of the 8 categories (`science_technology`, `sports`, `health_fitness`, `arts_culture`, `learning_education`, `food_dining`, `travel_adventure`, `gaming`) that `/feed`'s `?category=` filter and `web/`'s category selector use. This page covers the *mechanism* — `processing/src/pipeline_stages/category_model.py` and `taxonomy.py`. For *why* these 8 categories, why a trained classifier replaced the original keyword-only version, and why some categories (`animals`, `kindness_community`, `environment_nature`) were dropped entirely, see `CLAUDE.md`'s Category filtering section — that history isn't repeated here.
+How a post gets assigned one of the 4 categories (`science_technology`, `arts_culture`, `food_dining`, `gaming`) that `/feed`'s `?category=` filter and `web/`'s category selector use. This page covers the *mechanism* — `processing/src/pipeline_stages/category_model.py` and `taxonomy.py`. For *why* these 4 categories, why a trained classifier replaced the original keyword-only version, why the set was narrowed from an intermediate 8 down to these 4 once real production data existed (issue #37), and why some categories (`animals`, `kindness_community`, `environment_nature`) were dropped entirely even earlier, see `CLAUDE.md`'s Category filtering section — that history isn't repeated here.
 
 ## Two paths, one process-wide choice
 
@@ -27,7 +27,7 @@ Unlike `sentiment.py` (no threshold — every post gets a score), the classifier
 
 ## Why taxonomy.py's term lists aren't env vars either
 
-`CATEGORY_TERMS`, `CATEGORY_PHRASES`, and `CATEGORY_PRIORITY` are large curated data structures (dozens of terms across 8 categories), not simple numeric knobs — putting them behind env vars wouldn't make them easier to tune, just harder to review (no diff, no code review trail for a moderation-adjacent list). They also encode the same 8-category set that's already hand-duplicated by necessity across `processing/`, `api/`, and `web/` (see `CLAUDE.md`'s Category taxonomy section) — a deliberate, existing design this doesn't try to change.
+`CATEGORY_TERMS`, `CATEGORY_PHRASES`, and `CATEGORY_PRIORITY` are large curated data structures (a curated set of terms across 4 categories), not simple numeric knobs — putting them behind env vars wouldn't make them easier to tune, just harder to review (no diff, no code review trail for a moderation-adjacent list). They also encode the same 4-category set that's already hand-duplicated by necessity across `processing/`, `api/`, and `web/` (see `CLAUDE.md`'s Category taxonomy section) — a deliberate, existing design this doesn't try to change.
 
 ## taxonomy.py's two matching modes
 
@@ -38,7 +38,7 @@ The pipeline's TF-IDF `top_terms` (see [Topicality](Topicality)) are unigrams on
 
 ## Scoring and tie-break
 
-For each of the 8 categories, `categorize()` sums term hits and phrase hits into one integer score. The category with the highest score wins; a tie is broken by `CATEGORY_PRIORITY`'s fixed order (roughly: how much a category benefits from unambiguous vocabulary vs. common words that could plausibly appear elsewhere). A post that scores zero across every category returns `None` — expected for a large share of posts, not a bug; `None` just means this post doesn't show up under any `?category=` filter.
+For each of the 4 categories, `categorize()` sums term hits and phrase hits into one integer score. The category with the highest score wins; a tie is broken by `CATEGORY_PRIORITY`'s fixed order (roughly: how much a category benefits from unambiguous vocabulary vs. common words that could plausibly appear elsewhere). A post that scores zero across every category returns `None` — expected for a large share of posts, not a bug; `None` just means this post doesn't show up under any `?category=` filter.
 
 ## Batching
 
