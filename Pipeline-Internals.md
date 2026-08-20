@@ -91,7 +91,7 @@ Recorded on every upserted row. See `CLAUDE.md`'s Versioning & migration section
 
 ## `content_filter.py`
 
-Three independent hard-exclude checks, combined by `is_content_excluded` — cheapest first, so the more expensive regex-per-term check runs last and only when the first two haven't already excluded the post. See the [Content Policy](Content-Policy) page for the policy behind what gets excluded and why; this section only covers the mechanism.
+Four independent hard-exclude checks, combined by `is_content_excluded` — cheapest first, so the more expensive regex-per-term check runs before the domain check (which needs a URL-extraction pass), and only when nothing earlier has already excluded the post. See the [Content Policy](Content-Policy) page for the policy behind what gets excluded and why; this section only covers the mechanism.
 
 ### `suppressed_terms` vs `ADULT_LABEL_VALUES`
 
@@ -113,7 +113,13 @@ Both are self-tags a poster applies to their own content, but matched differentl
 
 ### Quoted posts
 
-`quote_resolver.py` runs a quoted post's own text through `is_content_excluded` too, with the same `suppressed_terms` set — a quoted post carries its own moderation status independent of the post quoting it (see the [Content Policy](Content-Policy) page).
+`quote_resolver.py` runs a quoted post's own text through `is_content_excluded` too, with the same `suppressed_terms`/`suppressed_domains` sets — a quoted post carries its own moderation status independent of the post quoting it (see the [Content Policy](Content-Policy) page).
+
+### `suppressed_domains` and `util/url_extract.py`
+
+`has_excluded_domain` (issue #57) is the fourth check — a moderator-curated Postgres table, same loaded-fresh-per-cycle contract as `suppressed_terms` (`db.fetch_suppressed_domains()`), matching a post's extracted link's netloc exactly or as a subdomain against a short domain list (seeded with `amazon.com`/`amzn.to`/`etsy.com`).
+
+The link-extraction logic (Bluesky `embed.external.uri` → Mastodon `card.url` → text-regex fallback) used to be private to `dedup.py` (`_extract_raw_url`, feeding its own `extract_dedup_url`, see the [Deduplication](Deduplication) page). It's now `util/url_extract.py`'s public `extract_raw_url` — promoted out so `content_filter.py` can reuse the exact same extraction without reaching into another pipeline stage's internals, the same `util/`-for-cross-stage-sharing precedent `sentiment_model.py`/`text_normalize.py` already follow. `dedup.py`'s `extract_dedup_url` still wraps it with its own normalization (query/fragment stripped, bare-domain URLs rejected) — `has_excluded_domain` deliberately doesn't reuse `extract_dedup_url` itself, since a bare `https://www.amazon.com` link (no path) is exactly the kind of URL a domain check needs to still match, not reject.
 
 ## `sentiment.py`
 
