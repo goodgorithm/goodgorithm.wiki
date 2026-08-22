@@ -247,15 +247,22 @@ Proactive Redis-capacity guard, called once per cycle (`pipeline.py`'s `enforce_
 
 ### The soft-limit check and what gets cleared
 
-`enforce` reads Redis's own `INFO memory` `used_memory` figure (`get_used_memory_bytes`, never raises — a monitoring failure must never crash the cycle it's protecting) and logs the current usage ratio every cycle, for visibility that didn't exist before this guard did. Once usage crosses `soft_limit_ratio` of `max_bytes`, it clears `EXPENDABLE_KEY_PATTERNS` — a short, deliberately curated list (`burst:entity:*`, `cluster:*:authors`), not a simple tunable, since the wrong pattern here is a correctness risk, not just a tuning miss. Dedup's own state (`lsh:band:*`, `mh:*`, `dedup:cluster:*`) is never touched: silently losing it would let duplicate content back into the feed unnoticed, a worse failure mode than the loud crash this guard exists to prevent in the first place.
+`enforce` estimates current usage via `estimate_used_memory_bytes()` and logs the ratio every cycle, for visibility that didn't exist before this guard did. Once usage crosses `soft_limit_ratio` of `max_bytes`, it clears `EXPENDABLE_KEY_PATTERNS` — a short, deliberately curated list (`burst:entity:*`, `cluster:*:authors`), not a simple tunable, since the wrong pattern here is a correctness risk, not just a tuning miss. Dedup's own state (`lsh:band:*`, `mh:*`, `dedup:cluster:*`) is never touched: silently losing it would let duplicate content back into the feed unnoticed, a worse failure mode than the loud crash this guard exists to prevent in the first place.
 
 `clear_expendable_data` walks each pattern with a paginated `SCAN`/`DELETE` (`_scan_delete`, bounded by `REDIS_GUARD_SCAN_COUNT`'s `COUNT` hint) rather than `KEYS` — `SCAN` doesn't block Redis while it runs, which matters on a shared Upstash instance already near its capacity limit.
+
+### `estimate_used_memory_bytes()` — why it doesn't just read `INFO memory`
+
+It originally did (`get_used_memory_bytes`), and that was the guard's entire blind spot for its whole existence until issue #65: confirmed in a real production incident that Upstash's REST API returns wildly inconsistent values for `INFO memory`'s `used_memory` field (three consecutive reads one second apart on the same connection: 47917017, 7572913, 47917017 bytes, with nothing actually changing) — completely disconnected from Upstash's own real capacity-quota enforcement, which is what actually crashes a write. The guard ran every cycle exactly as designed and never once had a chance to fire for real.
+
+`DBSIZE` and `MEMORY USAGE <key>` were both confirmed stable/reliable during that incident's remediation instead, so `estimate_used_memory_bytes()` computes `DBSIZE * (a fresh sampled average of real MEMORY USAGE reads across up to REDIS_GUARD_MEMORY_SAMPLE_SIZE keys from one unfiltered SCAN batch)`. Never a hardcoded bytes-per-key constant — the key-size mix (`mh:*`'s ~700-byte MinHash signatures dominate per `CLAUDE.md`'s Redis capacity section, but `lsh:band:*`/`dedup:cluster:*`/`dedup:url:*`/`botvel:*`/`cluster:*:authors`/`tmpl:*`/`burst:entity:*` all coexist at very different sizes) can drift as traffic composition or dedup config changes, and a stale manual constant risks degrading silently the same way `INFO memory` did. `dbsize == 0` short-circuits to `0` directly (nothing to sample); an empty sample despite `dbsize > 0` returns `None` (unknown, not "zero used") rather than risk a false-negative read.
 
 ### Parameters
 
 - **`REDIS_MAX_BYTES`** (default `1073741824` = 1GB) — lives in `config.py`. Must be greater than 0 (validated at startup — it's a divisor in the usage-ratio calculation).
 - **`REDIS_SOFT_LIMIT_RATIO`** (default `0.85`) — also `config.py`, same cross-module reasoning as `REDIS_MAX_BYTES`.
-- **`REDIS_GUARD_SCAN_COUNT`** (default `500`) — local to this module; the `SCAN` `COUNT` hint.
+- **`REDIS_GUARD_SCAN_COUNT`** (default `500`) — local to this module; the `SCAN` `COUNT` hint used by `clear_expendable_data`.
+- **`REDIS_GUARD_MEMORY_SAMPLE_SIZE`** (default `100`) — local to this module; how many keys `estimate_used_memory_bytes()` samples per check.
 - **`REDIS_GUARD_INTERVAL_SECONDS`** (default `30`) — read directly in `main.py`, not this module; how often the main loop calls `enforce_redis_capacity()` at all.
 
 ## `infra/heartbeat.py`

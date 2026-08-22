@@ -100,6 +100,10 @@ How often the main loop checks Redis's own reported usage against `REDIS_MAX_BYT
 
 The `COUNT` hint passed to Redis's `SCAN` when clearing expendable keys — how many keys are examined per scan iteration.
 
+#### `REDIS_GUARD_MEMORY_SAMPLE_SIZE` (optional, default `100`)
+
+How many real keys `estimate_used_memory_bytes()` samples via `MEMORY USAGE` (from one unfiltered `SCAN` batch) to compute a fresh bytes-per-key average each check, multiplied by `DBSIZE` for the total estimate. Replaced a read of Redis's own `INFO memory` `used_memory` figure (issue #65) after that was confirmed to return wildly inconsistent values over Upstash's REST API — `DBSIZE`/`MEMORY USAGE` were confirmed reliable instead.
+
 The check was originally unthrottled, running on every loop iteration — as often as every `PROCESSING_BACKLOG_BUFFER_SECONDS` under a real backlog. Redis usage is driven by steady write volume, not something that spikes meaningfully within a few seconds, so checking that often bought no real safety margin over checking every 30s — just extra Upstash request volume.
 
 ### Trained models
