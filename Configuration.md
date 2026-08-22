@@ -88,9 +88,9 @@ See the [Pipeline Internals](Pipeline-Internals#infraredis_guardpy) page's `infr
 
 The Upstash plan's byte cap for this environment — an account/plan fact, not something derivable from code, and can change independently of a deploy. Must be greater than 0 (validated at startup — it's a divisor). Lives in `config.py`, not `redis_guard.py` itself, since it's threaded cross-module from `pipeline.py`'s `enforce_redis_capacity()`.
 
-#### `REDIS_SOFT_LIMIT_RATIO` (optional, default `0.85`)
+#### `REDIS_SOFT_LIMIT_RATIO` (optional, default `0.70`)
 
-The fraction of `REDIS_MAX_BYTES` at which proactive cleanup kicks in, instead of writing blind until Upstash rejects a write outright and crashes the process. Same `config.py` treatment as `REDIS_MAX_BYTES`, for the same reason.
+The fraction of `REDIS_MAX_BYTES` at which proactive cleanup kicks in, instead of writing blind until Upstash rejects a write outright and crashes the process. Same `config.py` treatment as `REDIS_MAX_BYTES`, for the same reason. Was `0.85`; lowered as margin against `estimate_used_memory_bytes()`'s residual sampling error — see `REDIS_GUARD_MEMORY_SAMPLE_SIZE` below.
 
 #### `REDIS_GUARD_INTERVAL_SECONDS` (optional, default `30`)
 
@@ -100,9 +100,11 @@ How often the main loop checks Redis's own reported usage against `REDIS_MAX_BYT
 
 The `COUNT` hint passed to Redis's `SCAN` when clearing expendable keys — how many keys are examined per scan iteration.
 
-#### `REDIS_GUARD_MEMORY_SAMPLE_SIZE` (optional, default `100`)
+#### `REDIS_GUARD_MEMORY_SAMPLE_SIZE` (optional, default `2000`)
 
-How many real keys `estimate_used_memory_bytes()` samples via `MEMORY USAGE` (from one unfiltered `SCAN` batch) to compute a fresh bytes-per-key average each check, multiplied by `DBSIZE` for the total estimate. Replaced a read of Redis's own `INFO memory` `used_memory` figure (issue #65) after that was confirmed to return wildly inconsistent values over Upstash's REST API — `DBSIZE`/`MEMORY USAGE` were confirmed reliable instead.
+How many real keys `estimate_used_memory_bytes()` samples via `MEMORY USAGE` (from one unfiltered `SCAN` batch, all pipelined into a single round trip — same discipline as `dedup.py`/`bot_filter.py`/`topicality.py`) to compute a fresh bytes-per-key average each check, multiplied by `DBSIZE` for the total estimate. Replaced a read of Redis's own `INFO memory` `used_memory` figure (issue #65) after that was confirmed to return wildly inconsistent values over Upstash's REST API — `DBSIZE`/`MEMORY USAGE` were confirmed reliable instead.
+
+Was `100` originally, raised to `2000` after a follow-up incident showed why that was too small: `lsh:band:*` alone outnumbered `mh:*` 5.6:1 (611,301 vs. 109,114 keys during remediation), and both are a small minority of the full keyspace once `botvel:*`/`tmpl:*`/`cluster:*:authors`/`burst:entity:*` are counted — a random sample that small can easily draw few or no `mh:*` keys (the heaviest payload type) and badly undercount the true average on a keyspace this skewed. Pipelining the `MEMORY USAGE` calls is what keeps a sample this large cheap enough to run every cycle.
 
 The check was originally unthrottled, running on every loop iteration — as often as every `PROCESSING_BACKLOG_BUFFER_SECONDS` under a real backlog. Redis usage is driven by steady write volume, not something that spikes meaningfully within a few seconds, so checking that often bought no real safety margin over checking every 30s — just extra Upstash request volume.
 
