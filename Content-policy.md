@@ -19,6 +19,8 @@ We're deliberately narrow about which hashtags trigger this. We exclude tags tha
 
 Bluesky's moderation labels can also arrive *after* a post has already been shown — their moderation service works asynchronously, independent of when a post was first posted. When that happens, we remove the post going forward, but we can't retroactively un-show it to anyone who already saw it. That's a real, accepted gap, not a hidden one: it reduces the exposure window, it doesn't guarantee zero exposure. Once a post is excluded this way, it stays excluded even if the label is later retracted — there's nothing to "undo" once it's gone.
 
+Two independent mechanisms watch for this, on purpose — a real incident (two nudity posts briefly reached the feed) showed a single one isn't enough on its own. A real-time listener reacts to the moderation service's label the moment it arrives; a second, slower sweep independently re-checks recently-processed posts a bit later, as a backstop in case the real-time path misses one for any reason. Neither depends on the other to work.
+
 Quoted posts get the same scrutiny as original posts, independently. A post you see quoting another post has had the quoted content run through the same checks — a quote doesn't inherit a pass just because the post quoting it passed.
 
 ### Spam, bots, and promotional content

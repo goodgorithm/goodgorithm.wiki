@@ -42,6 +42,10 @@ Override for which Bluesky global label value `blueskyLabels.ts` treats as "this
 
 Kill switch for `blueskyLabels.ts`'s connection to Bluesky's moderation-label stream only — set to any value to disable it without touching the primary Jetstream/Mastodon ingestion paths. Useful if that specific connection starts misbehaving in production and needs to be turned off without a full redeploy. Does not affect the hashtag/self-label/spoiler-text hard-excludes in `processing/src/pipeline_stages/content_filter.py`, which run independently.
 
+### `BLUESKY_PENDING_EXCLUSION_TTL_MS` (optional, default `30000`)
+
+How long `ingestion/src/pendingExclusions.ts` remembers a moderation-label delete that found no matching row yet, in case `bluesky.ts`'s own Jetstream-driven insert for that exact post is still in flight (issue #67 — both confirmed incidents had a ~4-8s insert-latency gap; this default gives real headroom above that). Raise it if `[bluesky] skipped insert for ... -- pending exclusion` log lines stop appearing where `[bluesky-labels] ... -> marked pending exclusion` ones did moments earlier, which would suggest the real race window is wider than this TTL covers.
+
 ### `MASTODON_INSTANCES` (optional, default the current 8-instance list)
 
 Comma-separated list of Mastodon instance domains to poll. See the [Mastodon](Mastodon) page's Instance selection section before adding one — a candidate needs to be individually verified for both open public-timeline access and content-policy fit, not added because it's popular.
@@ -149,6 +153,18 @@ How often `refresh_rankings()` re-runs MMR ranking over the eligible window, thr
 #### `NETWORK_DETECTION_INTERVAL_SECONDS` (optional, default `3600`)
 
 How often `network_detector.detect_clusters()` runs — a full-table aggregate over `raw_posts` looking for coordinated-bot-network patterns (see the [Content Policy](Content-Policy) page's spam/bots section). Structurally heavier than a normal cycle, and looking for a slow-forming pattern rather than something needing near-real-time freshness — throttled far less frequently than ranking refresh above.
+
+### Moderation recheck
+
+Issue #67's backstop against `ingestion/`'s real-time moderation-label listener racing its own Jetstream insert — see the [Content Policy](Content-Policy) page and the [Pipeline Internals](Pipeline-Internals#recheck_moderation) page's `recheck_moderation()` section.
+
+#### `MODERATION_RECHECK_BATCH_SIZE` (optional, default `500`)
+
+How many already-scored Bluesky posts `recheck_moderation()` re-verifies against the public AppView in one sweep. Same trade-off shape as `PROCESSING_BATCH_SIZE` above — larger batches amortize per-sweep overhead better but hold more in memory and delay later posts in the batch.
+
+#### `MODERATION_RECHECK_INTERVAL_SECONDS` (optional, default `10`)
+
+How often `recheck_moderation()` runs, throttled independently of the main processing loop — deliberately *not* left unthrottled the way `purge_blocked_authors()` is, since this stage calls Bluesky's public AppView in batches rather than a cheap indexed DB join, and running it on every loop iteration would hammer that API hardest exactly when there's a large backlog to sweep (the same shape of problem `REFRESH_RANKINGS_INTERVAL_SECONDS`'s throttle and the Redis capacity incident both guard against elsewhere). Still comfortably below `REFRESH_RANKINGS_INTERVAL_SECONDS`'s 30s default — the thing that actually gates a post becoming feed-visible — so this backstop gets a real chance to purge a bad post before it's ever ranked.
 
 ### Coordinated network detection
 
