@@ -97,7 +97,7 @@ Recorded on every upserted row. See `CLAUDE.md`'s Versioning & migration section
 
 ## `content_filter.py`
 
-Five independent hard-exclude checks, combined by `is_content_excluded` — cheapest first, so the more expensive regex-per-term check runs before the domain check (which needs a URL-extraction pass), and only when nothing earlier has already excluded the post. See the [Content Policy](Content-Policy) page for the policy behind what gets excluded and why; this section only covers the mechanism.
+Six independent hard-exclude checks, combined by `is_content_excluded` — cheapest first, so the more expensive regex-per-term check runs before the domain check (which needs a URL-extraction pass), and only when nothing earlier has already excluded the post. See the [Content Policy](Content-Policy) page for the policy behind what gets excluded and why; this section only covers the mechanism.
 
 ### `suppressed_terms` vs `ADULT_LABEL_VALUES`
 
@@ -135,11 +135,17 @@ The link-extraction logic (Bluesky `embed.external.uri` → Mastodon `card.url` 
 
 ### `has_excluded_sensitive_media` (issue #72)
 
-The fifth check, and the narrowest in scope of all five: `raw_json.get("sensitive") is True` AND at least one entry in `media_attachments` AND an empty (or missing) `spoiler_text`. Unlike every check above, this one isn't keyed to a moderator-curated table or an explicit self-tag — it's a narrowed reading of Mastodon's own `sensitive` boolean, which by itself was deliberately left out of every hard-exclude check for a long time (see the [Content Policy](Content-Policy) page) because it's too blunt: it covers spoilers, mental-health content warnings, and gore/violence alike, not just adult content.
+The fifth check, and the narrowest in scope: `raw_json.get("sensitive") is True` AND at least one entry in `media_attachments` AND an empty (or missing) `spoiler_text`. Unlike every check above, this one isn't keyed to a moderator-curated table or an explicit self-tag — it's a narrowed reading of Mastodon's own `sensitive` boolean, which by itself was deliberately left out of every hard-exclude check for a long time (see the [Content Policy](Content-Policy) page) because it's too blunt: it covers spoilers, mental-health content warnings, and gore/violence alike, not just adult content.
 
 The narrowing came from hand-reviewing a real production sample (~4,000 sensitive-flagged Mastodon posts over a 24h window) across all four `has-media × has-spoiler-text` combinations, the same before-committing discipline as #37/#57/#59/#70. Only the media-present-and-no-spoiler-text combination turned out high-precision for genuine adult content (~100% across a 20-distinct-account sample, 37% of all sensitive-flagged volume) — every other combination was dominated by ordinary CW-culture use with real false-positive risk (a rescued-baby-elephant story flagged sensitive for its predator scene, among others), so those stay blur-only via `api/src/attachments.ts`/`web/`'s `SensitiveMedia`, not excluded.
 
 Returns `False` for Bluesky rows without any special-casing — Bluesky's `raw_json` has no top-level `sensitive`/`media_attachments` keys at all (that shape only exists in Mastodon's API responses), so the first condition alone is enough; Bluesky's adult content is already covered by `has_excluded_self_label` above.
+
+### `has_excluded_home_instance` (issue #72, same pass)
+
+The sixth check, closing a gap `has_excluded_sensitive_media` can't reach on its own: a post that's a plain native image with no `spoiler_text` field populated one way or the other simply won't have anything for the media/spoiler-text check to key off *per post* if its author's home instance is itself the actual signal. Reads Mastodon's `account.acct` field — `"user@host"` for a remote account federated into one of our polled instances' public timelines, bare `"user"` for a local one — and checks the `@host` suffix against `suppressed_domains`, the exact same table `has_excluded_domain` already reads. Deliberately not a separate table: both checks are "does this domain match a moderator's entry," just applied to two different things (a link inside the post vs. the poster's own server), so the matching logic (`_matches_suppressed_domain`, factored out of `has_excluded_domain`'s original inline check) is shared and the moderator only maintains one list.
+
+Seeded with `mastodon-sex.com` and `fedinsfw.app` — two fully dedicated adult-content instances the sensitive-media research above turned up (~15% of all sensitive-flagged volume between them) — after checking every distinct account posting from either in a real sample, the same "verify before seeding" discipline `suppressed_domains`' original `amazon.com`/`amzn.to`/`etsy.com` entries got. Returns `False` for Bluesky (no per-instance federation concept, no `account` key in that raw shape) and for a Mastodon post from a *local* account on one of our own 8 polled instances (bare `acct`, no `@host` to check).
 
 ## `sentiment.py`
 
