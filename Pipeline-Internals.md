@@ -97,7 +97,7 @@ Recorded on every upserted row. See `CLAUDE.md`'s Versioning & migration section
 
 ## `content_filter.py`
 
-Four independent hard-exclude checks, combined by `is_content_excluded` — cheapest first, so the more expensive regex-per-term check runs before the domain check (which needs a URL-extraction pass), and only when nothing earlier has already excluded the post. See the [Content Policy](Content-Policy) page for the policy behind what gets excluded and why; this section only covers the mechanism.
+Five independent hard-exclude checks, combined by `is_content_excluded` — cheapest first, so the more expensive regex-per-term check runs before the domain check (which needs a URL-extraction pass), and only when nothing earlier has already excluded the post. See the [Content Policy](Content-Policy) page for the policy behind what gets excluded and why; this section only covers the mechanism.
 
 ### `suppressed_terms` vs `ADULT_LABEL_VALUES`
 
@@ -132,6 +132,14 @@ Distinct from everything above on this page — a standing WebSocket subscriptio
 `has_excluded_domain` (issue #57) is the fourth check — a moderator-curated Postgres table, same loaded-fresh-per-cycle contract as `suppressed_terms` (`db.fetch_suppressed_domains()`), matching a post's extracted link's netloc exactly or as a subdomain against a short domain list (seeded with `amazon.com`/`amzn.to`/`etsy.com`).
 
 The link-extraction logic (Bluesky `embed.external.uri` → Mastodon `card.url` → text-regex fallback) used to be private to `dedup.py` (`_extract_raw_url`, feeding its own `extract_dedup_url`, see the [Deduplication](Deduplication) page). It's now `util/url_extract.py`'s public `extract_raw_url` — promoted out so `content_filter.py` can reuse the exact same extraction without reaching into another pipeline stage's internals, the same `util/`-for-cross-stage-sharing precedent `sentiment_model.py`/`text_normalize.py` already follow. `dedup.py`'s `extract_dedup_url` still wraps it with its own normalization (query/fragment stripped, bare-domain URLs rejected) — `has_excluded_domain` deliberately doesn't reuse `extract_dedup_url` itself, since a bare `https://www.amazon.com` link (no path) is exactly the kind of URL a domain check needs to still match, not reject.
+
+### `has_excluded_sensitive_media` (issue #72)
+
+The fifth check, and the narrowest in scope of all five: `raw_json.get("sensitive") is True` AND at least one entry in `media_attachments` AND an empty (or missing) `spoiler_text`. Unlike every check above, this one isn't keyed to a moderator-curated table or an explicit self-tag — it's a narrowed reading of Mastodon's own `sensitive` boolean, which by itself was deliberately left out of every hard-exclude check for a long time (see the [Content Policy](Content-Policy) page) because it's too blunt: it covers spoilers, mental-health content warnings, and gore/violence alike, not just adult content.
+
+The narrowing came from hand-reviewing a real production sample (~4,000 sensitive-flagged Mastodon posts over a 24h window) across all four `has-media × has-spoiler-text` combinations, the same before-committing discipline as #37/#57/#59/#70. Only the media-present-and-no-spoiler-text combination turned out high-precision for genuine adult content (~100% across a 20-distinct-account sample, 37% of all sensitive-flagged volume) — every other combination was dominated by ordinary CW-culture use with real false-positive risk (a rescued-baby-elephant story flagged sensitive for its predator scene, among others), so those stay blur-only via `api/src/attachments.ts`/`web/`'s `SensitiveMedia`, not excluded.
+
+Returns `False` for Bluesky rows without any special-casing — Bluesky's `raw_json` has no top-level `sensitive`/`media_attachments` keys at all (that shape only exists in Mastodon's API responses), so the first condition alone is enough; Bluesky's adult content is already covered by `has_excluded_self_label` above.
 
 ## `sentiment.py`
 

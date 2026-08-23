@@ -14,6 +14,9 @@ Excluded, hard, before a post is ever scored or shown in the feed:
 
 - Posts self-tagged with an unambiguous adult-content hashtag (currently just `#nsfw`).
 - Posts Bluesky's own moderation service has labeled as adult content (pornography, sexual content, graphic media, or nudity).
+- Mastodon posts the author has marked "sensitive," when they also carry an image or video and no additional content-warning text of their own.
+
+That last one is narrower than it might sound, deliberately. Mastodon's "sensitive" flag on its own covers a lot of ground that has nothing to do with adult content — spoiler warnings for a show or a game, a mental-health disclosure, even a rescued-animal story we found flagged just for a tense moment in it. Excluding on that flag alone would have thrown out plenty of good content along with the bad. We looked at a real sample before deciding where to draw the line: the flag combined with an attached image or video *and* no separate warning text turned out to be, in practice, essentially always genuine adult content — so that's the narrower combination we act on. Everything else marked sensitive is still just blurred behind a tap-to-reveal, not removed, until we're confident there's a way to do more without losing good content in the process.
 
 We're deliberately narrow about which hashtags trigger this. We exclude tags that function as an unambiguous self-tagging convention for adult content — not identity or topic terms that merely correlate with it in some posts. An identity term like "lesbian" is not on this list and never will be by this logic: hard-excluding it would flag ordinary LGBTQ+ content as adult, which is a discrimination risk we're not willing to take in exchange for a small precision gain. If we get this balance wrong in either direction, that's a bug to report, not a tradeoff to relitigate quietly.
 
