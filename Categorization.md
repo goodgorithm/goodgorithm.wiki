@@ -23,7 +23,7 @@ Unlike `sentiment.py` (no threshold — every post gets a score), the classifier
 
 ## Why category_model.py has no tunable env vars
 
-`sentiment.py`, `dedup.py`, `bot_filter.py`, and `topicality.py` all have thresholds baked into `processing/`'s own code, which is why those got `{MODULE}_*` env vars. `category_model.py` has no equivalent — its one tunable number (`confidence_threshold`) is data that ships with the trained model, resolved at load time, not a code-level constant. There's nothing here to env-configure.
+`dedup.py`, `bot_filter.py`, and `topicality.py` all have thresholds baked into `processing/`'s own code, which is why those got `{MODULE}_*` env vars. `category_model.py` has no equivalent — its one tunable number (`confidence_threshold`) is data that ships with the trained model, resolved at load time, not a code-level constant. There's nothing here to env-configure. (`sentiment.py` has no threshold at all, baked-in or otherwise — every post always gets a score, no abstain concept; the only sentiment-related cutoff is `ranking.py`'s own `>= 0.3` eligibility floor, entirely outside this file. See [Pipeline Internals](Pipeline-Internals#sentimentpy).)
 
 ## Why taxonomy.py's term lists aren't env vars either
 
