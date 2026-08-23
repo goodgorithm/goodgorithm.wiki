@@ -215,12 +215,14 @@ Resolves a Bluesky quote-post's own text/author for display. See CLAUDE.md's Pos
 
 ### Parameters
 
-- **`QUOTE_RESOLVER_REQUEST_TIMEOUT_SECONDS`** (default `10`) — per-batch HTTP request timeout. See [Configuration](Configuration).
+- **`APPVIEW_REQUEST_TIMEOUT_SECONDS`** (default `10`) — per-batch HTTP request timeout. See [Configuration](Configuration).
 - **`APPVIEW_BASE`** / **`GET_POSTS_MAX_URIS`** — deliberately *not* env-configurable. `APPVIEW_BASE` is Bluesky's own canonical public AppView URL, not an operator-tunable setting (same treatment as `ingestion/`'s Jetstream URL); `GET_POSTS_MAX_URIS` is a fact about Bluesky's API, not a value this project chooses.
+
+All three constants above live in `util/bluesky_appview.py`, not this module — promoted there once `moderation_recheck.py` and `author_resolver.py` needed the same facts (same reasoning `util/url_extract.py` was promoted for `dedup.py`/`content_filter.py`), rather than importing from whichever module happened to define them first.
 
 ## `moderation_recheck.py`
 
-Issue #67's backstop: independently re-verifies an already-scored Bluesky post's current moderation status against the public AppView, rather than trusting `ingestion/`'s real-time labeler-stream listener (`blueskyLabels.ts`) alone. Mirrors `quote_resolver.py`'s batching/dedup/per-batch-failure-isolation shape closely enough that it imports `APPVIEW_BASE`/`GET_POSTS_MAX_URIS`/`QUOTE_RESOLVER_REQUEST_TIMEOUT_SECONDS` directly from that module rather than redefining them — real shared facts (the same endpoint, the same external per-call limit, the same timeout knob), not a coincidence worth diverging on. Keeps its own thin `requests.get` call rather than factoring out a shared HTTP client, matching this repo's per-module-owns-its-constants convention (`thumbnail_resolver.py` does the same).
+Issue #67's backstop: independently re-verifies an already-scored Bluesky post's current moderation status against the public AppView, rather than trusting `ingestion/`'s real-time labeler-stream listener (`blueskyLabels.ts`) alone. Mirrors `quote_resolver.py`'s batching/dedup/per-batch-failure-isolation shape closely enough that it imports `APPVIEW_BASE`/`GET_POSTS_MAX_URIS`/`APPVIEW_REQUEST_TIMEOUT_SECONDS` from `util/bluesky_appview.py` rather than redefining them — real shared facts (the same endpoint, the same external per-call limit, the same timeout knob), not a coincidence worth diverging on. Keeps its own thin `requests.get` call rather than factoring out a shared HTTP client, matching this repo's per-module-owns-its-constants convention for everything *except* these three genuinely-shared facts (`thumbnail_resolver.py` keeps its own thin call too, for its own unrelated fetches).
 
 ### `_post_uri` and what gets checked
 

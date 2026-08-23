@@ -188,11 +188,11 @@ Volume floor so a handful of low-activity accounts on a big shared instance neve
 
 `content_filter.py`'s own copy of the env var documented in full under `ingestion/` above — same name, independently read here for the self-applied-label check (not the moderation-stream check `ingestion/` does). Set it in both services to keep them in sync; Railway won't do that automatically.
 
-### Quote resolution
+### Bluesky AppView calls
 
-See the [Pipeline Internals](Pipeline-Internals#quote_resolverpy) page's `quote_resolver.py` section for the batching/filtering mechanics.
+Shared by every pipeline stage that calls Bluesky's public AppView directly — `quote_resolver.py`, `moderation_recheck.py`, and `author_resolver.py` (`util/bluesky_appview.py` holds the constants; see the [Pipeline Internals](Pipeline-Internals#quote_resolverpy) page's `quote_resolver.py` section for the batching/filtering mechanics common to all three).
 
-#### `QUOTE_RESOLVER_REQUEST_TIMEOUT_SECONDS` (optional, default `10`)
+#### `APPVIEW_REQUEST_TIMEOUT_SECONDS` (optional, default `10`)
 
 Per-batch HTTP timeout for calls to Bluesky's public AppView (`getPosts`). `APPVIEW_BASE` and `GET_POSTS_MAX_URIS` are deliberately not env vars — the former is Bluesky's own canonical AppView URL, the latter is `getPosts`' documented max URIs per call; neither is something this project chooses.
 

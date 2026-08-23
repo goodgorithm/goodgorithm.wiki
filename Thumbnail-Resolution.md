@@ -33,7 +33,7 @@ The matched `content` attribute value is HTML-entity-unescaped (`html.unescape`)
 - **`THUMBNAIL_RESOLVER_REQUEST_TIMEOUT_SECONDS`** (default `10`) — per-request HTTP timeout.
 - **`THUMBNAIL_RESOLVER_MAX_REDIRECTS`** (default `3`) — how many redirect hops `_fetch_html` will follow before giving up.
 - **`THUMBNAIL_RESOLVER_MAX_RESPONSE_BYTES`** (default `2097152` = 2MB) — how much of a page's body is read looking for `og:image`/`twitter:image`.
-- **`USER_AGENT`** — deliberately *not* an env var. It's a project identity string sent to third-party servers, not an operator-tunable setting, same reasoning as [Quote Resolution](Pipeline-Internals#quote_resolverpy)'s `APPVIEW_BASE`.
+- **`USER_AGENT`** — deliberately *not* an env var. It's a project identity string sent to third-party servers, not an operator-tunable setting, same reasoning as [Quote Resolution](Pipeline-Internals#quote_resolverpy)'s `APPVIEW_BASE` (`util/bluesky_appview.py`).
 
 ## How this evolves
 
