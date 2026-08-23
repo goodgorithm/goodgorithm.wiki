@@ -34,6 +34,12 @@ The raw top-K mean above has a structural bias: a longer post has more terms com
 
 **Why `nnz == 1` is deliberately a no-op**: for a post with exactly one distinct term, `1 ^ ALPHA == 1` for *any* value of `ALPHA` — so a genuine single-term post's score still depends entirely on that one term's real rarity, completely undiscounted. This is what stops the length discount from reopening the exact single-word/emoji-spam scoring bug `norm=None` above was already chosen to close — a fix for one problem can't be allowed to quietly reopen the other.
 
+## CamelCase hashtag splitting
+
+Both TF-IDF fitting and entity extraction see a hashtag's words split apart (`util/text_normalize.py`'s `split_camel_hashtags`, issue #70) rather than one opaque glued token — `#OfCourseItsGenocide` becomes `". Of Course Its Genocide"` before either stage ever sees it. TF-IDF gets this for free through its existing `normalize_text()` call (which runs the split first, before its own lowercasing — case boundaries are the whole signal a camelCase splitter has to work with). Entity extraction needed its own explicit call to `split_camel_hashtags` directly in `score_topicality`, since `normalize_text()` lowercases and spaCy's NER needs original casing to recognize proper nouns at all.
+
+The leading `". "` (a sentence boundary, not just a space) is load-bearing, confirmed by real A/B testing against sampled production posts: splitting words apart with a bare space actually made NER *worse* more often than better, letting adjacent former-hashtags glue into one garbage multi-word entity now that the `#` boundary was gone with nothing replacing it. Inserting the period instead reversed this completely — one sampled post recovered 6 correctly-typed `PERSON` entities that had previously collapsed into 2 unreadable strings.
+
 ## Entity burst
 
 [spaCy](https://spacy.io)'s named-entity recognizer extracts people, organizations, places, and similar entities from each post's text (`extract_entities_typed`). Only entity types that plausibly signal a real topic or newsworthy subject are kept — `TOPICALITY_RELEVANT_ENTITY_LABELS` (default `PERSON,ORG,GPE,LOC,FAC,EVENT,NORP,WORK_OF_ART`), deliberately excluding spaCy's calendar/quantity-flavored labels (`DATE`, `CARDINAL`, `MONEY`, `PERCENT`, etc.), which are common but rarely a genuine topic signal on their own.
