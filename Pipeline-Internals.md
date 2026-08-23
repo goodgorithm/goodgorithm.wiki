@@ -230,6 +230,34 @@ Issue #67's backstop: independently re-verifies an already-scored Bluesky post's
 
 A URI absent from a successful response maps to `"clean"`, not omitted — there's nothing left to purge (deleted/blocked/never existed), but the caller still needs to mark it checked so `fetch_unchecked_bluesky_posts` stops returning it. This is the one place this module's contract diverges from `quote_resolver.py`'s: a *failed* batch's posts are omitted from the result entirely here too, but because the caller (`pipeline.recheck_moderation()`) re-queries `moderation_checked_at IS NULL` on every throttled tick rather than picking rows up exactly once, an omitted post is naturally retried on the next sweep instead of permanently lost.
 
+## `author_resolver.py`
+
+Resolves a Bluesky post's *own* author display name/avatar ([issue #73](https://github.com/goodgorithm/goodgorithm/issues/73)) — the third module built on this same batched-`getPosts` shape, after `quote_resolver.py` (a quoted post's author) and `moderation_recheck.py` (moderation status). Exists because Jetstream's firehose carries only a post's DID, never profile data, unlike Mastodon's API response which embeds `display_name`/`avatar` for free — Bluesky posts had always shown no name/avatar in the feed until this shipped.
+
+### Why scoped to ranked posts only
+
+#73 was originally filed as an open assessment, not a committed feature, specifically because resolving *every* ingested Bluesky post looked too expensive to justify — a 24h production sample found ~56,887 distinct Bluesky authors across ~87,408 ingested posts. Real measurement before implementing reframed the cost: only ~8% of processed Bluesky posts ever get `rank_score IS NOT NULL` (actually clear ranking and become feed-visible) — 3,121 of 38,804 in the sampled window, 2,685 distinct authors. `infra.db.fetch_bluesky_posts_needing_author_resolution`'s candidate query is scoped to `r.source = 'bluesky' AND p.rank_score IS NOT NULL AND p.author_resolved_at IS NULL` specifically to capture only that cheaper population — resolving only ranked posts costs roughly 108 batched `getPosts` calls per 24h window, on par with `quote_resolver.py`'s existing ~120-call baseline, rather than the ~2,276 calls resolving everything would take.
+
+This is also why `resolve_authors()` must run *after* `refresh_rankings()` in `main.py`'s loop, not before — its candidate population depends on `rank_score` already being set by that stage earlier in the same cycle. A post resolved before its first rank_score write would just get re-queried and resolved fine on the next sweep, but running the two in the "wrong" order would silently make every sweep a whole cycle late for no reason.
+
+### Mapping and failure handling
+
+`_map_author` produces the same `{"displayName", "avatarUrl"}` shape `quote_resolver.py`'s `_map_post_view` already produces for a quoted post's author, reused here for a post's own author for internal consistency between the two Bluesky-author-resolution code paths. `None` is a definitive "nothing to report" result (no displayName, no avatar), not a failure — distinct from a post whose batch call itself failed, which is simply absent from `resolve_authors`' returned dict and left for the next sweep to retry (`author_resolved_at` stays `NULL`, so `fetch_bluesky_posts_needing_author_resolution` picks it up again). A URI absent from a *successful* response (deleted/blocked) also maps to `None` — checked, nothing found, not retried forever.
+
+### Storage and the `api/` boundary
+
+`bluesky_author`/`author_resolved_at` (migration `0016`, additive/nullable) hold the result — `bluesky_author` stays `NULL` for Mastodon rows (which read display name/avatar straight from `raw_json` instead, no resolution needed) and for not-yet-swept or genuinely unresolvable Bluesky rows. `infra.db.mark_authors_resolved` can't reuse `mark_moderation_checked`'s shape (one shared `NOW()` written to many ids) since each row here carries its own distinct JSONB value — it's its own chunked multi-row `UPDATE ... FROM (VALUES ...)`, the same pattern `update_rank_scores` already uses.
+
+No `api/src/types.ts` change was needed — the wire shape (`FeedPostAuthor { display_name, avatar_url }`) was already source-agnostic. `api/src/db.ts`'s `fetchFeed` SQL just adds `p.bluesky_author->>'displayName'`/`->>'avatarUrl'` alongside the existing Mastodon columns, and `api/src/author.ts`'s `buildAuthor()` coalesces `mastodon_display_name ?? bluesky_author_display_name` (same for avatar) — exactly one side is ever non-null per row, by source. No `web/` changes at all: `PostCard.tsx` already rendered the name span only when truthy, so it started working the moment the API returned non-null values.
+
+Verified live on production: the first sweep after deploy resolved 459 of 500 swept posts with real author data.
+
+### Parameters
+
+- **`AUTHOR_RESOLVE_INTERVAL_SECONDS`** (default `60`) — sweep throttle. Cosmetic, not a safety backstop like `MODERATION_RECHECK_INTERVAL_SECONDS` — no need to chase Bluesky's AppView aggressively for this. See [Configuration](Configuration).
+- **`AUTHOR_RESOLVE_BATCH_SIZE`** (default `500`) — max candidates fetched per sweep.
+- **`APPVIEW_BASE`** / **`GET_POSTS_MAX_URIS`** / **`APPVIEW_REQUEST_TIMEOUT_SECONDS`** — shared with `quote_resolver.py`/`moderation_recheck.py`, from `util/bluesky_appview.py`. See that module's note above.
+
 ## `language_filter.py`
 
 Detects whether a post's own text is confidently non-English, for the posts where a source-reported language tag can't be fully trusted. See CLAUDE.md's Non-English content filtering section and the [Content Policy](Content-Policy) page's Non-English content section for *why* this exists, which posts it runs on, and why it's deliberately not extended to Bluesky's tagged posts — this section only covers the mechanism.

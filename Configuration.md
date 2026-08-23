@@ -166,6 +166,18 @@ How many already-scored Bluesky posts `recheck_moderation()` re-verifies against
 
 How often `recheck_moderation()` runs, throttled independently of the main processing loop — deliberately *not* left unthrottled the way `purge_blocked_authors()` is, since this stage calls Bluesky's public AppView in batches rather than a cheap indexed DB join, and running it on every loop iteration would hammer that API hardest exactly when there's a large backlog to sweep (the same shape of problem `REFRESH_RANKINGS_INTERVAL_SECONDS`'s throttle and the Redis capacity incident both guard against elsewhere). Still comfortably below `REFRESH_RANKINGS_INTERVAL_SECONDS`'s 30s default — the thing that actually gates a post becoming feed-visible — so this backstop gets a real chance to purge a bad post before it's ever ranked.
 
+### Author resolution
+
+Resolves a Bluesky post's own author display name/avatar (issue #73) — see the [Pipeline Internals](Pipeline-Internals#author_resolverpy) page's `author_resolver.py` section for the batching mechanics and why it's scoped to already-ranked posts only.
+
+#### `AUTHOR_RESOLVE_BATCH_SIZE` (optional, default `500`)
+
+How many already-ranked Bluesky posts `resolve_authors()` sweeps per pass. Same trade-off shape as `MODERATION_RECHECK_BATCH_SIZE` above.
+
+#### `AUTHOR_RESOLVE_INTERVAL_SECONDS` (optional, default `60`)
+
+How often `resolve_authors()` runs, throttled independently of the main processing loop for the same reason as `MODERATION_RECHECK_INTERVAL_SECONDS` — it calls Bluesky's public AppView in batches. Cosmetic rather than a safety backstop, though, so there's no equivalent pressure to keep it below `REFRESH_RANKINGS_INTERVAL_SECONDS`'s 30s the way the moderation recheck interval is; it just needs to run after that stage within the same loop iteration (`main.py`'s ordering, not this throttle, guarantees that).
+
 ### Coordinated network detection
 
 See the [Pipeline Internals](Pipeline-Internals#infranetwork_detectorpy) page's `infra/network_detector.py` section for why this signal (account-creation-date clustering) was chosen over the more obvious "many accounts, one domain" one. **Starting points, not empirically tuned** — treat any non-default value as unvalidated.
