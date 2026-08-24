@@ -132,7 +132,7 @@ Generic wrapper for static content pages — takes markdown source directly rath
 
 ### `ErrorBoundary.tsx`
 
-React has no hook-based equivalent to a class-component error boundary — it's the only way to catch a render/lifecycle error in the tree below it. Before this existed, the app had zero error boundaries anywhere: any uncaught exception (a malformed post shape, a null-ref in a rarely-hit branch) unmounted the *entire* React tree with no recovery path and no diagnostic trail — the most plausible mechanism behind issue #35's reports of the feed vanishing completely with nothing in view and nothing obviously wrong (investigated there with a real stress-test harness against a jittered mock API, not reliably reproduced). Wraps just the feed/content-page area, not the whole `<main>`, so the header/nav survive a crash below it and stay usable. `App.tsx` remounts it on every navigation (`key={path}`) so a crash on one page doesn't stay stuck forever — navigating away and back is a lighter recovery path than a full reload.
+React has no hook-based equivalent to a class-component error boundary — it's the only way to catch a render/lifecycle error in the tree below it. Without this, any uncaught exception (a malformed post shape, a null-ref in a rarely-hit branch) would unmount the *entire* React tree with no recovery path and no diagnostic trail. Wraps just the feed/content-page area, not the whole `<main>`, so the header/nav survive a crash below it and stay usable. `App.tsx` remounts it on every navigation (`key={path}`) so a crash on one page doesn't stay stuck forever — navigating away and back is a lighter recovery path than a full reload.
 
 ### `Logo.tsx` / `Wordmark.tsx` / `GitHubIcon.tsx`
 

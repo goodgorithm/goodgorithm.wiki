@@ -4,7 +4,7 @@ Every environment variable each service reads, what it controls, and why the def
 
 Real values are never committed anywhere — they're set per-service, per-environment in Railway (or a local `.env` for development). See the [Infrastructure](Infrastructure) page for the hosting setup these plug into.
 
-This page is filled in module by module as each one goes through the [refactor pass](https://github.com/goodgorithm/goodgorithm/issues/45) currently underway.
+This page is filled in module by module.
 
 ## `ingestion/`
 
@@ -44,7 +44,7 @@ Kill switch for `blueskyLabels.ts`'s connection to Bluesky's moderation-label st
 
 ### `BLUESKY_PENDING_EXCLUSION_TTL_MS` (optional, default `30000`)
 
-How long `ingestion/src/pendingExclusions.ts` remembers a moderation-label delete that found no matching row yet, in case `bluesky.ts`'s own Jetstream-driven insert for that exact post is still in flight (issue #67 — both confirmed incidents had a ~4-8s insert-latency gap; this default gives real headroom above that). Raise it if `[bluesky] skipped insert for ... -- pending exclusion` log lines stop appearing where `[bluesky-labels] ... -> marked pending exclusion` ones did moments earlier, which would suggest the real race window is wider than this TTL covers.
+How long `ingestion/src/pendingExclusions.ts` remembers a moderation-label delete that found no matching row yet, in case `bluesky.ts`'s own Jetstream-driven insert for that exact post is still in flight — real insert-latency gaps run a few seconds, so this default gives real headroom above that. Raise it if `[bluesky] skipped insert for ... -- pending exclusion` log lines stop appearing where `[bluesky-labels] ... -> marked pending exclusion` ones did moments earlier, which would suggest the real race window is wider than this TTL covers.
 
 ### `MASTODON_INSTANCES` (optional, default the current 8-instance list)
 
@@ -94,7 +94,7 @@ The Upstash plan's byte cap for this environment — an account/plan fact, not s
 
 #### `REDIS_SOFT_LIMIT_RATIO` (optional, default `0.70`)
 
-The fraction of `REDIS_MAX_BYTES` at which proactive cleanup kicks in, instead of writing blind until Upstash rejects a write outright and crashes the process. Same `config.py` treatment as `REDIS_MAX_BYTES`, for the same reason. Was `0.85`; lowered as margin against `estimate_used_memory_bytes()`'s residual sampling error — see `REDIS_GUARD_MEMORY_SAMPLE_SIZE` below.
+The fraction of `REDIS_MAX_BYTES` at which proactive cleanup kicks in, instead of writing blind until Upstash rejects a write outright and crashes the process. Same `config.py` treatment as `REDIS_MAX_BYTES`, for the same reason. Set with margin against `estimate_used_memory_bytes()`'s residual sampling error — see `REDIS_GUARD_MEMORY_SAMPLE_SIZE` below.
 
 #### `REDIS_GUARD_INTERVAL_SECONDS` (optional, default `30`)
 
@@ -106,11 +106,11 @@ The `COUNT` hint passed to Redis's `SCAN` when clearing expendable keys — how 
 
 #### `REDIS_GUARD_MEMORY_SAMPLE_SIZE` (optional, default `2000`)
 
-How many real keys `estimate_used_memory_bytes()` samples via `MEMORY USAGE` (from one unfiltered `SCAN` batch, all pipelined into a single round trip — same discipline as `dedup.py`/`bot_filter.py`/`topicality.py`) to compute a fresh bytes-per-key average each check, multiplied by `DBSIZE` for the total estimate. Replaced a read of Redis's own `INFO memory` `used_memory` figure (issue #65) after that was confirmed to return wildly inconsistent values over Upstash's REST API — `DBSIZE`/`MEMORY USAGE` were confirmed reliable instead.
+How many real keys `estimate_used_memory_bytes()` samples via `MEMORY USAGE` (from one unfiltered `SCAN` batch, all pipelined into a single round trip — same discipline as `dedup.py`/`bot_filter.py`/`topicality.py`) to compute a fresh bytes-per-key average each check, multiplied by `DBSIZE` for the total estimate. Used instead of reading Redis's own `INFO memory` `used_memory` figure, which returns wildly inconsistent values over Upstash's REST API — `DBSIZE`/`MEMORY USAGE` are reliable instead.
 
-Was `100` originally, raised to `2000` after a follow-up incident showed why that was too small: `lsh:band:*` alone outnumbered `mh:*` 5.6:1 (611,301 vs. 109,114 keys during remediation), and both are a small minority of the full keyspace once `botvel:*`/`tmpl:*`/`cluster:*:authors`/`burst:entity:*` are counted — a random sample that small can easily draw few or no `mh:*` keys (the heaviest payload type) and badly undercount the true average on a keyspace this skewed. Pipelining the `MEMORY USAGE` calls is what keeps a sample this large cheap enough to run every cycle.
+A small sample risks badly undercounting the true average on a skewed keyspace: `lsh:band:*` alone can outnumber `mh:*` 5.6:1 (611,301 vs. 109,114 keys, in one measured snapshot), and both are a small minority of the full keyspace once `botvel:*`/`tmpl:*`/`cluster:*:authors`/`burst:entity:*` are counted — a random sample that small can easily draw few or no `mh:*` keys (the heaviest payload type). Pipelining the `MEMORY USAGE` calls is what keeps a sample this large cheap enough to run every cycle.
 
-The check was originally unthrottled, running on every loop iteration — as often as every `PROCESSING_BACKLOG_BUFFER_SECONDS` under a real backlog. Redis usage is driven by steady write volume, not something that spikes meaningfully within a few seconds, so checking that often bought no real safety margin over checking every 30s — just extra Upstash request volume.
+This check runs on its own throttle (`REDIS_GUARD_INTERVAL_SECONDS`, default 30s) rather than every loop iteration — Redis usage is driven by steady write volume, not something that spikes meaningfully within a few seconds, so checking more often than that buys no real safety margin, just extra Upstash request volume.
 
 ### Trained models
 
@@ -156,7 +156,7 @@ How often `network_detector.detect_clusters()` runs — a full-table aggregate o
 
 ### Moderation recheck
 
-Issue #67's backstop against `ingestion/`'s real-time moderation-label listener racing its own Jetstream insert — see the [Content Policy](Content-Policy) page and the [Pipeline Internals](Pipeline-Internals#recheck_moderation) page's `recheck_moderation()` section.
+An independent backstop against `ingestion/`'s real-time moderation-label listener racing its own Jetstream insert — see the [Content Policy](Content-Policy) page and the [Pipeline Internals](Pipeline-Internals#recheck_moderation) page's `recheck_moderation()` section.
 
 #### `MODERATION_RECHECK_BATCH_SIZE` (optional, default `500`)
 
@@ -164,11 +164,11 @@ How many already-scored Bluesky posts `recheck_moderation()` re-verifies against
 
 #### `MODERATION_RECHECK_INTERVAL_SECONDS` (optional, default `10`)
 
-How often `recheck_moderation()` runs, throttled independently of the main processing loop — deliberately *not* left unthrottled the way `purge_blocked_authors()` is, since this stage calls Bluesky's public AppView in batches rather than a cheap indexed DB join, and running it on every loop iteration would hammer that API hardest exactly when there's a large backlog to sweep (the same shape of problem `REFRESH_RANKINGS_INTERVAL_SECONDS`'s throttle and the Redis capacity incident both guard against elsewhere). Still comfortably below `REFRESH_RANKINGS_INTERVAL_SECONDS`'s 30s default — the thing that actually gates a post becoming feed-visible — so this backstop gets a real chance to purge a bad post before it's ever ranked.
+How often `recheck_moderation()` runs, throttled independently of the main processing loop — deliberately *not* left unthrottled the way `purge_blocked_authors()` is, since this stage calls Bluesky's public AppView in batches rather than a cheap indexed DB join, and running it on every loop iteration would hammer that API hardest exactly when there's a large backlog to sweep (the same shape of problem `REFRESH_RANKINGS_INTERVAL_SECONDS`'s throttle guards against elsewhere). Still comfortably below `REFRESH_RANKINGS_INTERVAL_SECONDS`'s 30s default — the thing that actually gates a post becoming feed-visible — so this backstop gets a real chance to purge a bad post before it's ever ranked.
 
 ### Author resolution
 
-Resolves a Bluesky post's own author display name/avatar (issue #73) — see the [Pipeline Internals](Pipeline-Internals#author_resolverpy) page's `author_resolver.py` section for the batching mechanics and why it's scoped to already-ranked posts only.
+Resolves a Bluesky post's own author display name/avatar — see the [Pipeline Internals](Pipeline-Internals#author_resolverpy) page's `author_resolver.py` section for the batching mechanics and why it's scoped to already-ranked posts only.
 
 #### `AUTHOR_RESOLVE_BATCH_SIZE` (optional, default `500`)
 
@@ -296,7 +296,7 @@ The confirmation threshold applied to a full MinHash-estimated Jaccard similarit
 
 #### `DEDUP_URL_JACCARD_THRESHOLD` (optional, default `0.2`)
 
-Lower confirmation threshold applied only to candidates reached via a shared normalized source URL rather than an LSH band match (issue #53) — catches cross-account syndication/campaign networks reposting the same link whose surrounding text falls short of `DEDUP_JACCARD_THRESHOLD`. See the [Deduplication](Deduplication) page's "second candidate path" section for the empirical basis behind `0.2`.
+Lower confirmation threshold applied only to candidates reached via a shared normalized source URL rather than an LSH band match — catches cross-account syndication/campaign networks reposting the same link whose surrounding text falls short of `DEDUP_JACCARD_THRESHOLD`. See the [Deduplication](Deduplication) page's "second candidate path" section for the empirical basis behind `0.2`.
 
 #### `DEDUP_BAND_TTL_SECONDS` (optional, default `86400` = 24h)
 

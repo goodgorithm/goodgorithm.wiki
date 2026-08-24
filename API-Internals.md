@@ -1,6 +1,6 @@
 # API internals
 
-A deeper, implementation-level companion for `api/` — the actual function-by-function structure of the service and the reasoning behind it, for anyone about to modify it. One `##` section per source file, filled in as each goes through the [module-by-module refactor](https://github.com/goodgorithm/goodgorithm/issues/48). Feature-level policy reasoning — why a field gets included, why a category exists — stays in `CLAUDE.md` and on the [Content Policy](Content-Policy) page; this page only covers how the code itself is put together.
+A deeper, implementation-level companion for `api/` — the actual function-by-function structure of the service and the reasoning behind it, for anyone about to modify it. One `##` section per source file. Feature-level policy reasoning — why a field gets included, why a category exists — stays in `CLAUDE.md` and on the [Content Policy](Content-Policy) page; this page only covers how the code itself is put together.
 
 ## `attachments.ts`
 
@@ -74,7 +74,7 @@ The `/health` handler: an actual `checkDatabaseConnection()` call (see [db.ts](A
 
 ## `types.ts`
 
-The canonical shapes `api/`'s HTTP responses actually return — every route/parsing module imports these instead of defining them inline. See CLAUDE.md's `api/` ↔ `web/` contract section for the mechanism that keeps `web/`'s copy (`web/src/api/types.generated.ts`) in sync: it's generated from this file by `scripts/sync-api-types.mjs`, comments included, not hand-duplicated — **run that script after touching this file**, or CI's `web-tests` job will catch the drift and fail. (Confirmed directly this pass: the sync script copies comments too, not just type shapes — a comment-only edit here still produces a real diff in the generated file.)
+The canonical shapes `api/`'s HTTP responses actually return — every route/parsing module imports these instead of defining them inline. See CLAUDE.md's `api/` ↔ `web/` contract section for the mechanism that keeps `web/`'s copy (`web/src/api/types.generated.ts`) in sync: it's generated from this file by `scripts/sync-api-types.mjs`, comments included, not hand-duplicated — **run that script after touching this file**, or CI's `web-tests` job will catch the drift and fail.
 
 `FeedRow` (in [db.ts](API-Internals#dbts)) and `FeedPost` (here) are deliberately separate types for the same conceptual post — see that section for why.
 
@@ -102,9 +102,9 @@ Assembles the Fastify app: CORS, rate limiting, then the route registrations. No
 
 There are no accounts, so a client's IP is the only thing this service can key spam/scraping protection on. `RATE_LIMIT_MAX`/`RATE_LIMIT_TIME_WINDOW` are sized to absorb normal feed-scrolling traffic while still blocking bursts — see [Configuration](Configuration) for the current values, and treat them as unvalidated against real traffic patterns, same caveat as most numeric defaults elsewhere in this codebase.
 
-### `/v1/feed` only, as of 2026-08-16
+### `/v1/feed` only, no unversioned fallback
 
-`feedRoute` used to also be registered unprefixed, alongside `{ prefix: "/v1" }`, as a deploy-safety measure against `api/`'s and `web/`'s separate, non-atomic CI pipelines — see CLAUDE.md's Versioning & migration section for the original reasoning. Dropped once `web/`'s `/v1/feed`-calling deploy was confirmed live on both staging and production (checked directly against each environment's served JS bundle, not just the source) and nothing else was found depending on the old path. `feed.test.ts` now asserts the unversioned path 404s, as a regression check against it quietly coming back.
+`feedRoute` is registered once, only under `{ prefix: "/v1" }` — no unprefixed route alongside it. `feed.test.ts` asserts the unversioned path 404s, as a regression check against one quietly coming back.
 
 ### Parameters
 
