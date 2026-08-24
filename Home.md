@@ -14,6 +14,7 @@ For code, issues, and contributing, see the [GitHub repo](https://github.com/goo
 - **[Pipeline Internals](Pipeline-Internals)** — a deeper, implementation-level companion to the Algorithm page: the actual function-by-function structure of `processing/`'s pipeline, for anyone about to modify it.
 - **[API Internals](API-Internals)** — the same, for `api/`: how a raw DB row becomes `/feed`'s response, starting with `attachments.ts`'s Bluesky/Mastodon embed parsing.
 - **[Web Internals](Web-Internals)** — the same, for `web/`: the PWA-and-Capacitor-native dual-target build, infinite scroll and anti-repeat cursor persistence, and the score-bar scaling math.
+- **[Ingestion Internals](Ingestion-Internals)** — the same, for `ingestion/`'s service structure and resilience: crash handling, connection-state tracking, and the status endpoint (protocol-level concepts live on the Bluesky Protocol/Mastodon pages instead).
 - **[Deduplication](Deduplication)** — how near-duplicate detection actually works (MinHash, LSH banding, Jaccard confirmation), explained from scratch, plus every tuning parameter.
 - **[Bot Filter](Bot-Filter)** — the four bot/spam signals, their weights, and the Redis state behind them.
 - **[Topicality](Topicality)** — how TF-IDF salience and entity-burst detection combine to score newsworthiness, explained from scratch, plus every tuning parameter.

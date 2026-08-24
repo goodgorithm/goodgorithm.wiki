@@ -37,6 +37,10 @@ Redis keys hash the template skeleton (SHA-1) rather than embedding the raw skel
 
 Each of the three Redis-backed checks batches its own read/write pair into a single pipelined call (`pipe.exec()`), the same pattern [Deduplication](Deduplication) and [Topicality](Topicality) use — three round trips per scored post, not up to six. Without this, every `incr`/`expire`/`sadd` would be its own separate HTTP round trip to Upstash — a real cost at `PROCESSING_BATCH_SIZE` volume given Upstash's per-request latency and billing.
 
+### Degrading on a Redis outage
+
+Each of `bump_velocity`/`check_and_record_self_duplicate`/`bump_template_repeat` catches and degrades to its "no signal" value (`0` / `False`) rather than propagating. This biases bot detection toward false negatives (some spam slips through unflagged during the outage) and never toward false positives (a real active user never gets incorrectly flagged) — the deliberately safer failure direction. Each failure calls `infra/degradation.py`'s `record("bot_filter", ...)`, readable from `processing/`'s status endpoint. See CLAUDE.md's Service resilience section.
+
 ## Parameters
 
 All fifteen below are environment-configurable; the defaults are an empirically-validated configuration — **treat any change as unvalidated** until re-checked against real production data.

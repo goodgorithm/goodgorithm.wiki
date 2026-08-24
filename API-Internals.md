@@ -40,12 +40,19 @@ The one query behind `/feed`, plus the real `/health` check. A shared `postgres.
 
 ### `checkDatabaseConnection`: bounded, not just present
 
-Runs an actual `SELECT 1`, not a "the process is still alive" check — `/health` backs both Railway's own `healthcheckPath` and an external uptime monitor, and neither is useful if it can't detect a genuinely unreachable database. Explicitly time-bounded via `Promise.race` against `HEALTH_CHECK_TIMEOUT_MS`, well under `postgres.js`'s own ~30s default `connect_timeout` — a health check that takes half a minute to report "unhealthy" is nearly as useless as one that never answers at all.
+Runs an actual `SELECT 1`, not a "the process is still alive" check — `/health` backs both Railway's own `healthcheckPath` and an external uptime monitor, and neither is useful if it can't detect a genuinely unreachable database. Explicitly time-bounded via the shared `withTimeout()` helper against `HEALTH_CHECK_TIMEOUT_MS`, well under `postgres.js`'s own ~30s default `connect_timeout` — a health check that takes half a minute to report "unhealthy" is nearly as useless as one that never answers at all.
+
+Returns `{reachable, latencyMs, error}`, not a bare boolean — the real error (timeout vs. connection-refused vs. auth failure) used to be discarded entirely by a bare `catch {}`, collapsing every failure mode into the same undifferentiated `false`. Now logged on failure too, not just returned.
+
+### `withTimeout`: shared by `checkDatabaseConnection` and `fetchFeed`
+
+`fetchFeed`'s actual query had no timeout at all before this, unlike `checkDatabaseConnection`'s `SELECT 1` — a hung query (lock contention, a bad index) could exhaust the whole `DB_POOL_MAX_SIZE`-sized pool while `/health` kept reporting green, since it's a completely separate, much cheaper query. `withTimeout<T>(promise, ms, message)` extracts the `Promise.race` pattern both now share into one place, gated by a new `FEED_QUERY_TIMEOUT_MS` (a generous default — this guards against a truly stuck query, not normal latency variance, unlike `HEALTH_CHECK_TIMEOUT_MS`'s tight bound on a trivial `SELECT 1`). Directly unit-testable with a fake never-resolving promise, no live/slow database needed. `routes/feed.ts`'s call site catches the specific `"feed query timed out"` message and returns a `503` instead of letting it fall through to Fastify's generic `500` — anything else `fetchFeed` throws still propagates as before.
 
 ### Parameters
 
 - **`DB_POOL_MAX_SIZE`** (default `5`) — `postgres.js` connection pool size.
 - **`HEALTH_CHECK_TIMEOUT_MS`** (default `3000`) — how long `/health`'s DB check waits before giving up and reporting unreachable.
+- **`FEED_QUERY_TIMEOUT_MS`** (default `10000`) — how long `/v1/feed`'s actual query is allowed to run before it's treated as stuck.
 
 ## `routes/feed.ts`
 
@@ -66,7 +73,7 @@ The `/feed` handler: validates the query string, fetches one extra row beyond `l
 
 ## `routes/health.ts`
 
-The `/health` handler: an actual `checkDatabaseConnection()` call (see [db.ts](API-Internals#dbts)), plus a `version` field.
+The `/health` handler: an actual `checkDatabaseConnection()` call (see [db.ts](API-Internals#dbts)), a `version` field, a `timestamp`, and a `config` block of public/safe values (rate limits, feed limits, pool size, both DB timeouts — never `DATABASE_URL`). An auditable first-look, not a log replacement — see CLAUDE.md's Service resilience section. `RATE_LIMIT_MAX`/`RATE_LIMIT_TIME_WINDOW` are re-read from their env vars here rather than imported from `app.ts`, since `app.ts` imports `healthRoute` from this file — importing back would be circular. Matches this codebase's existing per-file env-var convention anyway (no shared config module in `api/src/`).
 
 ### Two commit-SHA env vars, for one deploy-mechanism quirk
 

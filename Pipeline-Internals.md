@@ -278,6 +278,8 @@ Detects whether a post's own text is confidently non-English, for the posts wher
 
 Every Postgres read/write `processing/` does, over a shared connection pool (`DB_POOL_MIN_SIZE`/`DB_POOL_MAX_SIZE`, validated at startup so a misconfigured pair fails fast with a clear message rather than however `psycopg_pool` itself would report it).
 
+**No try/except anywhere in this file, deliberately.** Contrast with `dedup.py`/`bot_filter.py`/`topicality.py`'s Redis calls (each degrades to a documented safe default on failure — see their own wiki pages): a Postgres write here *is* the actual deliverable of most pipeline stages (`upsert_processed_posts`, `update_rank_scores`, `mark_moderation_checked`, `purge_blocked_authors`, etc.), so silently swallowing a write failure would mean a cycle claims success while having done nothing — a more deceptive failure than the crash this file's current behavior produces instead. See CLAUDE.md's Service resilience section.
+
 ### `fetch_unprocessed_posts`: two performance-driven decisions
 
 Fetches newest-created-first, not FIFO. Under a deep backlog (ingestion outpacing processing), oldest-first would spend all its time on posts already at the retention edge — they'd get a `rank_score` and be cascade-deleted by `cleanup_old_data()` moments later, before `/feed` could ever serve them. Newest-first guarantees fresh content is always processed first; a post that never gets reached before it ages out was never going to make a useful feed entry anyway (MMR's `recency_decay` would have suppressed it too).
@@ -341,11 +343,21 @@ A small sample size risks badly undercounting the true average on a skewed keysp
 
 ## `infra/heartbeat.py`
 
-A single `ping(url)` function — fire-and-forget `GET` to a dead-man's-switch monitor (e.g. Healthchecks.io), swallowing any failure. See `CLAUDE.md`'s Monitoring & observability section for *why* it's called where it's called (specifically: after every stage of a cycle completes without raising, deliberately outside any try/except, since an unhandled exception crashing the process before that line *is* the missed-ping signal the monitor needs to see) — that reasoning doesn't belong here, the function itself has nothing more to it.
+A single `ping(url)` function — fire-and-forget `GET` to a dead-man's-switch monitor (e.g. Healthchecks.io), swallowing any failure. See `CLAUDE.md`'s Monitoring & observability section for *why* it's called where it's called (specifically: after every stage of a cycle completes without raising, deliberately outside any try/except, since an unhandled exception crashing the process before that line *is* the missed-ping signal the monitor needs to see) — that reasoning doesn't belong here, the function itself has nothing more to it. `main.py` calls `degradation.record_cycle_success()` at this exact same point, immediately before `ping()` — this stays a pure binary alive/dead signal; degradation visibility is a separate concern, covered below.
 
 ### Parameters
 
 - **`HEARTBEAT_PING_TIMEOUT_SECONDS`** (default `5`) — HTTP timeout for the ping request.
+
+## `infra/degradation.py`
+
+In-memory, process-local "what's degraded right now" state — not a durable log, cleared on restart by design, since it answers "is anything degraded currently," not "what degraded historically" (that's what logs are for). `record(subsystem, message)` is called from a Redis call site's except block instead of a bare `logger.warning` — it still logs (nothing lost), but also makes the failure readable by `infra/status_server.py` without waiting for someone to go looking through logs first. `clear(subsystem)` is called on a subsequent successful call to the same subsystem, so a resolved outage doesn't stay reported as degraded forever. `record_cycle_success()` is called from `main.py` at the exact same point as `heartbeat.ping()` (see below) — the status endpoint's "not degraded" case means "not degraded since this cycle," not just "never degraded since process start."
+
+## `infra/status_server.py`
+
+`processing/` had no inbound HTTP server at all before this — a `ThreadingHTTPServer` started in a background daemon thread from `main.py` (right after `config.validate()`, before entering the loop) so it never blocks the loop itself and never prevents process shutdown on its own. Not started in `--once` mode — a one-shot CLI run has nothing worth serving status for. Python's built-in `http.server`, not a new framework dependency, for one static route.
+
+Serves `GET /health` with `degradation.snapshot()`, `degradation.last_cycle_success_at()`, `sentiment.SENTIMENT_METHOD`/`SENTIMENT_MODEL_LOADED_VERSION` and `category_model.CATEGORY_METHOD`/`CATEGORY_MODEL_LOADED_VERSION` (the resolved R2 version string — previously computed as a local variable inside each `load_model()` and discarded on return; now retained as a module global alongside the method name), and a `config` block of public/safe values (`REDIS_MAX_BYTES`, `REDIS_SOFT_LIMIT_RATIO`, `r2_configured()`, the cadence intervals from `main.py`'s argparse defaults). Never exposes anything from `config.py`'s secrets list, including `HEARTBEAT_URL_PROCESSING` — not a credential in the traditional sense, but an unguessable bearer-token-style URL that would let anyone spoof this service's own dead-man's-switch ping if leaked. See CLAUDE.md's Service resilience section — this is explicitly a fast first-look, not a log replacement.
 
 ## `infra/model_store.py`
 
