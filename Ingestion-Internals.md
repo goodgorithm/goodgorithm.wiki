@@ -12,16 +12,16 @@ The process entrypoint: guards on `DATABASE_URL` being set, starts all three ing
 
 ## Connection/poll state tracking
 
-None of this existed before it was needed for the status endpoint below — each module's actual ingestion logic didn't change, only what it additionally records.
+This state exists purely to feed the status endpoint below — each module's actual ingestion logic is unchanged, only what it additionally records.
 
 - **`bluesky.ts`** / **`blueskyLabels.ts`** — each exports `getConnectionState()`, returning `{connected, connectedAt, lastMessageAt, reconnectDelayMs}` (`blueskyLabels.ts`'s also includes `disabled`, for when `DISABLE_LABEL_FILTER` is set — a deliberately-off subsystem is a different state than a struggling one). These are module-level variables, not closure-local to `startBlueskyIngestion()`/`startBlueskyLabelIngestion()`, specifically so a getter function outside that closure can read them — both functions are only ever called once, from `index.ts`, so this costs nothing in practice.
-- **`mastodon.ts`** — `getInstanceStatus()` returns a per-instance `{lastSuccessAt, lastErrorAt, lastError}` map, populated inside `pollInstance` on every poll outcome. Before this, only `sinceId` (a pure pagination cursor) persisted across cycles — nothing tracked whether a given instance's last poll actually succeeded. This closes a real gap: both Bluesky connections and all 8 Mastodon instances funnel into the same heartbeat counter (see below), so a single instance going fully silent was invisible short of reading logs.
+- **`mastodon.ts`** — `getInstanceStatus()` returns a per-instance `{lastSuccessAt, lastErrorAt, lastError}` map, populated inside `pollInstance` on every poll outcome (`sinceId`, a pure pagination cursor, is the only other thing that persists across cycles). Both Bluesky connections and all 8 Mastodon instances funnel into the same heartbeat counter (see below), so without this, a single instance going fully silent would be invisible short of reading logs.
 
 ## `statusServer.ts`
 
-`ingestion/` had no inbound HTTP server at all before this — it's a pure WebSocket/polling process. Uses Node's built-in `http` module rather than adding Express/Fastify as a dependency, for the same reasoning `processing/`'s equivalent status server uses Python's built-in `http.server`: one static route doesn't warrant a framework.
+`ingestion/` is otherwise a pure WebSocket/polling process, with no other inbound HTTP surface. Uses Node's built-in `http` module rather than adding Express/Fastify as a dependency, for the same reasoning `processing/`'s equivalent status server uses Python's built-in `http.server`: one static route doesn't warrant a framework.
 
-Serves `GET /health` with the connection/poll state above, `pendingExclusions.ts`'s `pendingExclusionCount()` (already existed, just wired in — a runaway count would indicate the moderation-label pipeline isn't keeping up), and a `config` block of public/safe values (`BLUESKY_SAMPLE_RATE`, reconnect bounds, poll/timeout intervals, `DISABLE_LABEL_FILTER`). Never exposes `DATABASE_URL` or `HEARTBEAT_URL_INGESTION` — the latter isn't a credential in the traditional sense, but it's an unguessable bearer-token-style URL; exposing it would let anyone spoof this service's own dead-man's-switch ping. See CLAUDE.md's Service resilience section — this is a fast first-look, not a log replacement.
+Serves `GET /health` with the connection/poll state above, `pendingExclusions.ts`'s `pendingExclusionCount()` (a runaway count would indicate the moderation-label pipeline isn't keeping up), and a `config` block of public/safe values (`BLUESKY_SAMPLE_RATE`, reconnect bounds, poll/timeout intervals, `DISABLE_LABEL_FILTER`). Never exposes `DATABASE_URL` or `HEARTBEAT_URL_INGESTION` — the latter isn't a credential in the traditional sense, but it's an unguessable bearer-token-style URL; exposing it would let anyone spoof this service's own dead-man's-switch ping. See CLAUDE.md's Service resilience section — this is a fast first-look, not a log replacement.
 
 ### `computeStatus`: one top-level verdict, not just raw state
 
@@ -29,7 +29,7 @@ The raw per-connection/per-instance state above is precise but not skimmable, so
 
 ### Deliberately unchanged: the heartbeat's own paging condition
 
-`heartbeat.ts`'s `checkAndPing` still fires if *either* Bluesky or Mastodon has inserted since the last check — a fully-dead single source stays invisible to the actual page/alert, even after this work. Making that condition stricter (e.g. requiring both sources active) is a separate, bigger decision than making status visible, and risks new false pages under a legitimately quiet traffic window. The new per-source state on `/health` closes the *visibility* gap — a human checking in can immediately see a fully-silent source — without touching what actually pages.
+`heartbeat.ts`'s `checkAndPing` fires if *either* Bluesky or Mastodon has inserted since the last check — a fully-dead single source stays invisible to the actual page/alert. Making that condition stricter (e.g. requiring both sources active) is a separate, bigger decision than making status visible, and risks new false pages under a legitimately quiet traffic window. The new per-source state on `/health` closes the *visibility* gap — a human checking in can immediately see a fully-silent source — without touching what actually pages.
 
 ## How this evolves
 

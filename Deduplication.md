@@ -81,7 +81,7 @@ Every write in `record()` uses `EXPIRE ... NX` (only sets a TTL on a key's first
 
 ### Degrading on a Redis outage
 
-`RedisDedupIndex`'s four methods each catch and degrade rather than propagate: `find_candidates`/`get_signatures`/`get_clusters` return empty on failure (every post looks canonical/unique for the outage's duration — real duplicates flood through unfiltered, a real, visible cost, not a free degrade), and `record()`'s failure means that post is also invisible to future lookups, compounding forward. The alternative (today's pre-hardening behavior) was a total processing outage instead — nothing got scored at all, including genuinely unique content that would've been fine — so this is still the better failure mode, and it's self-resolving once Redis recovers. Each failure calls `infra/degradation.py`'s `record("dedup", ...)`, readable from `processing/`'s status endpoint. See CLAUDE.md's Service resilience section.
+`RedisDedupIndex`'s four methods each catch and degrade rather than propagate: `find_candidates`/`get_signatures`/`get_clusters` return empty on failure (every post looks canonical/unique for the outage's duration — real duplicates flood through unfiltered, a real, visible cost, not a free degrade), and `record()`'s failure means that post is also invisible to future lookups, compounding forward. The alternative — crashing the whole process instead — would mean nothing gets scored at all, including genuinely unique content that would be fine, so this is still the better failure mode, and it's self-resolving once Redis recovers. Each failure calls `infra/degradation.py`'s `record("dedup", ...)`, readable from `processing/`'s status endpoint. See CLAUDE.md's Service resilience section.
 
 ## How this evolves
 
