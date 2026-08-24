@@ -14,10 +14,11 @@ How the eligible pool gets turned into an ordered `rank_score` every cycle. See 
 
 Ranking uses [Maximal Marginal Relevance](https://doi.org/10.1145/290941.291025) (Carbonell & Goldstein, 1998) — a well-known technique for exactly this problem, so this page won't re-derive it from scratch. The short version: instead of just sorting by relevance, MMR greedily builds the ranked list one post at a time, at each step picking whichever remaining candidate maximizes `λ × relevance − (1 − λ) × similarity to what's already been picked`. The effect is that once a topic is well-represented in the selected set, near-duplicate posts on that same topic get pushed down even if their raw relevance is high — this is what stops one big story from filling the feed with a dozen near-identical posts.
 
-Here, relevance is `base_score` and `λ` is `RANKING_MMR_LAMBDA` (default `0.7` — weighted toward relevance over diversity). Similarity blends two signals, weighted by `RANKING_SIMILARITY_TFIDF_WEIGHT`/`RANKING_SIMILARITY_ENTITY_WEIGHT` (default `0.5`/`0.5`):
+Here, relevance is `base_score` and `λ` is `RANKING_MMR_LAMBDA` (default `0.7` — weighted toward relevance over diversity). Similarity blends three signals, weighted by `RANKING_SIMILARITY_TFIDF_WEIGHT`/`RANKING_SIMILARITY_ENTITY_WEIGHT`/`RANKING_SIMILARITY_AUTHOR_WEIGHT` (default `0.5`/`0.5`/`0.3`):
 
 - **TF-IDF cosine similarity** — a fresh `TfidfVectorizer` fit per-batch over the windowed pool's own text (sklearn defaults, unlike [Topicality](Topicality)'s deliberately-tuned deviations — this fit only needs to compare posts against each other, not score absolute salience).
 - **Entity Jaccard similarity** — shared-entity overlap between two posts' `entities` lists (the same entities [Topicality](Topicality) extracts).
+- **Author similarity** — `1.0` for any two posts from the same canonical author, `0.0` otherwise (binary, not graded like the two signals above, since account identity either matches or doesn't). This is a *source*-diversity signal, not a content one: two posts from the same prolific author can be about completely different topics — different songs, different stories — and still both be competing for the same discovery opportunity every other source is competing for, which neither TF-IDF nor entity similarity can see. `_similarity_matrix` runs each post's `(source, author_id)` through `bot_filter.py`'s `canonical_account_id` before comparing — see the [Bot Filter](Bot-Filter) page's "Author identity" section for why raw `author_id` isn't safe to use directly (a real account crossposted or federated across several polled Mastodon instances would otherwise look like several different "diverse" authors, undermining the whole point of this signal).
 
 `rank_score` is each post's MMR value at the round it was selected — provably non-increasing across rounds (a round's winner is bounded by the previous round's max), so `ORDER BY rank_score DESC` in `api/`'s `/feed` query reproduces the exact selection order without `api/` needing to know anything about MMR itself.
 
@@ -44,7 +45,8 @@ Textbook greedy MMR recomputes, for every remaining candidate on every round, it
 - **`RANKING_MMR_WINDOW_HOURS`** (default `72.0`) — the time-based eligibility window. See CLAUDE.md's Data retention section before changing.
 - **`RANKING_MMR_CANDIDATE_POOL_SIZE`** (default `2000`) — the size-based cap described above.
 - **`RANKING_MMR_LAMBDA`** (default `0.7`) — MMR's relevance/diversity trade-off.
-- **`RANKING_SIMILARITY_TFIDF_WEIGHT`** / **`RANKING_SIMILARITY_ENTITY_WEIGHT`** (default `0.5`/`0.5`) — how the two similarity signals combine.
+- **`RANKING_SIMILARITY_TFIDF_WEIGHT`** / **`RANKING_SIMILARITY_ENTITY_WEIGHT`** (default `0.5`/`0.5`) — how the two content-similarity signals combine.
+- **`RANKING_SIMILARITY_AUTHOR_WEIGHT`** (default `0.3`) — how strongly same-author posts count as "similar" for MMR's diversity penalty. See [Content Policy](Content-Policy)'s source-diversity section for why this exists as a goal, not just a mechanism.
 
 ## How this evolves
 

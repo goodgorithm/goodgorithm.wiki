@@ -1,6 +1,6 @@
 # Content policy
 
-What gets excluded from the feed, and why. Distinct from the [Mission](Mission) page (the values behind the project) and from the filter code itself (`processing/src/pipeline_stages/content_filter.py`, `processing/src/pipeline_stages/bot_filter.py`, `ingestion/src/blueskyLabels.ts`) — this is the policy a reader should be able to check the code against, not a restatement of the code.
+Mostly what gets excluded from the feed, and why — plus one positive shaping goal (source diversity) that isn't an exclusion at all. Distinct from the [Mission](Mission) page (the values behind the project) and from the filter code itself (`processing/src/pipeline_stages/content_filter.py`, `processing/src/pipeline_stages/bot_filter.py`, `ingestion/src/blueskyLabels.ts`) — this is the policy a reader should be able to check the code against, not a restatement of the code.
 
 ## What we exclude, and why
 
@@ -56,6 +56,12 @@ We also run that same check on every Mastodon post regardless of what its tag sa
 ### What we never use to make these calls
 
 Consistent with the values on the [Mission](Mission) page: none of the above ever reads likes, reposts, replies, or follower counts, and none of it runs through an LLM. The bot/spam filter is purely behavioral — how often an account posts, whether it's reposting near-duplicate content, and patterns in the text itself — not account metadata like follower or following counts. Every check here can only exclude a post, never boost it. If any of this ever looked like it was being used as a backdoor engagement signal, that would be a bug, not a feature.
+
+## Source diversity
+
+We want the feed to reflect as many different real sources as possible, not just whoever happens to post the most. A single account publishing frequently and legitimately — no spam signal, no bot signal, genuinely positive content — can still crowd out other equally good, slower sources purely through volume, if nothing accounts for how many of the current ranking window's slots it already holds.
+
+This is deliberately **not** an anti-spam measure. It doesn't exclude anything, and a prolific account posting real, wholesome content is never treated as a violation. The goal is the opposite of punitive: reducing how many posts from one source clear a given ranking window makes room for other quality sources to surface, the same way MMR's existing topic-diversity mechanism already makes room for a story about something other than the day's biggest headline. See the [Ranking](Ranking) page for the mechanism — a same-author similarity signal, weighted alongside topic and entity similarity in the same MMR pass.
 
 ## How this evolves
 
