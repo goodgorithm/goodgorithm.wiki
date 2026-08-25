@@ -68,9 +68,9 @@ Grouped by concern below, since this service has grown the most variables of the
 
 Postgres connection string. Checked by `config.validate()` before the service starts — the same required-credentials pattern as `ingestion/`.
 
-#### `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` (required)
+#### `REDIS_URL` (required)
 
-Upstash's REST API credentials, not the raw `redis://` protocol. Every ephemeral/TTL'd piece of state this service keeps — dedup's LSH bands and MinHash signatures, bot-filter's velocity/self-dup tracking, topicality's entity-burst counters — lives here; Postgres holds every durable result.
+Connection string (standard `redis://` protocol) for the self-hosted Valkey instance running as its own Railway service on the private network. Every ephemeral/TTL'd piece of state this service keeps — dedup's LSH bands and MinHash signatures, bot-filter's velocity/self-dup tracking, topicality's entity-burst counters — lives here; Postgres holds every durable result.
 
 ### Database
 
@@ -90,11 +90,11 @@ See the [Pipeline Internals](Pipeline-Internals#infraredis_guardpy) page's `infr
 
 #### `REDIS_MAX_BYTES` (optional, default `1073741824` = 1GB)
 
-The Upstash plan's byte cap for this environment — an account/plan fact, not something derivable from code, and can change independently of a deploy. Must be greater than 0 (validated at startup — it's a divisor). Lives in `config.py`, not `redis_guard.py` itself, since it's threaded cross-module from `pipeline.py`'s `enforce_redis_capacity()`.
+The self-hosted instance's own configured `maxmemory` for this environment — an operator-configured fact, not something derivable from code, and can change independently of a deploy. Must be greater than 0 (validated at startup — it's a divisor). Lives in `config.py`, not `redis_guard.py` itself, since it's threaded cross-module from `pipeline.py`'s `enforce_redis_capacity()`.
 
 #### `REDIS_SOFT_LIMIT_RATIO` (optional, default `0.70`)
 
-The fraction of `REDIS_MAX_BYTES` at which proactive cleanup kicks in, instead of writing blind until Upstash rejects a write outright and crashes the process. Same `config.py` treatment as `REDIS_MAX_BYTES`, for the same reason. Set with margin against `estimate_used_memory_bytes()`'s residual sampling error — see `REDIS_GUARD_MEMORY_SAMPLE_SIZE` below.
+The fraction of `REDIS_MAX_BYTES` at which proactive cleanup kicks in, instead of writing blind until Redis rejects a write outright and crashes the process. Same `config.py` treatment as `REDIS_MAX_BYTES`, for the same reason. Set with margin against `estimate_used_memory_bytes()`'s residual sampling error — see `REDIS_GUARD_MEMORY_SAMPLE_SIZE` below.
 
 #### `REDIS_GUARD_INTERVAL_SECONDS` (optional, default `30`)
 
@@ -106,11 +106,11 @@ The `COUNT` hint passed to Redis's `SCAN` when clearing expendable keys — how 
 
 #### `REDIS_GUARD_MEMORY_SAMPLE_SIZE` (optional, default `2000`)
 
-How many real keys `estimate_used_memory_bytes()` samples via `MEMORY USAGE` (from one unfiltered `SCAN` batch, all pipelined into a single round trip — same discipline as `dedup.py`/`bot_filter.py`/`topicality.py`) to compute a fresh bytes-per-key average each check, multiplied by `DBSIZE` for the total estimate. Used instead of reading Redis's own `INFO memory` `used_memory` figure, which returns wildly inconsistent values over Upstash's REST API — `DBSIZE`/`MEMORY USAGE` are reliable instead.
+How many real keys `estimate_used_memory_bytes()` samples via `MEMORY USAGE` (from one unfiltered `SCAN` batch, all pipelined into a single round trip — same discipline as `dedup.py`/`bot_filter.py`/`topicality.py`) to compute a fresh bytes-per-key average each check, multiplied by `DBSIZE` for the total estimate. Used instead of reading Redis's own `INFO memory` `used_memory` figure — untested against the self-hosted instance's own reporting, so this stays the approach for now regardless; switching to `INFO memory` directly is optional future work, not assumed here.
 
 A small sample risks badly undercounting the true average on a skewed keyspace: `lsh:band:*` alone can outnumber `mh:*` 5.6:1 (611,301 vs. 109,114 keys, in one measured snapshot), and both are a small minority of the full keyspace once `botvel:*`/`tmpl:*`/`cluster:*:authors`/`burst:entity:*` are counted — a random sample that small can easily draw few or no `mh:*` keys (the heaviest payload type). Pipelining the `MEMORY USAGE` calls is what keeps a sample this large cheap enough to run every cycle.
 
-This check runs on its own throttle (`REDIS_GUARD_INTERVAL_SECONDS`, default 30s) rather than every loop iteration — Redis usage is driven by steady write volume, not something that spikes meaningfully within a few seconds, so checking more often than that buys no real safety margin, just extra Upstash request volume.
+This check runs on its own throttle (`REDIS_GUARD_INTERVAL_SECONDS`, default 30s) rather than every loop iteration — Redis usage is driven by steady write volume, not something that spikes meaningfully within a few seconds, so checking more often than that buys no real safety margin, just extra Redis request volume.
 
 ### Trained models
 

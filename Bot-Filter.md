@@ -26,7 +26,7 @@ The window is currently 3 words / 2 words, narrower than 4/3: a templated-radio-
 
 ## Redis state and TTLs
 
-All three pieces of state — velocity, self-duplication cluster membership, template-repeat counts — are ephemeral, TTL'd Upstash keys; Postgres holds the durable `is_bot`/`bot_score` result. Two different TTL *shapes* are deliberately in play, not one:
+All three pieces of state — velocity, self-duplication cluster membership, template-repeat counts — are ephemeral, TTL'd Redis keys; Postgres holds the durable `is_bot`/`bot_score` result. Two different TTL *shapes* are deliberately in play, not one:
 
 - **Fixed window** (velocity, self-duplication): TTL is set once, on the key's first write in a window, and never refreshed after (`EXPIRE ... NX`). This matters specifically for the self-duplication cluster-membership set, which *grows* with each new author added to it — without NX, a sustained coordinated bot wave (many distinct authors reposting into one cluster, exactly the pattern this check exists to catch) would keep pushing the TTL forward on every new member and could grow that set unbounded, instead of clearing on a fixed 24-hour window.
 - **Rolling window** (template repetition): TTL is refreshed on every hit — deliberately *not* the NX pattern above. This key is a single fixed-size integer counter, not a growing set, so refreshing its own TTL carries none of the unbounded-growth risk NX exists to prevent here; "has this author established a durable pattern" should keep counting as long as the behavior continues, only decaying once they've genuinely stopped for a full day. A fixed NX-only TTL was tried first and found to actively cause the problem it was meant to solve: several genuinely continuous bots' counters all expired on the same 24-hour clock from their first post-deploy hit and reset to zero simultaneously, cycling them through a permanent "ramping back up" phase instead of ever settling above the threshold for good.
@@ -35,7 +35,7 @@ Redis keys hash the template skeleton (SHA-1) rather than embedding the raw skel
 
 ## Redis round-trips
 
-Each of the three Redis-backed checks batches its own read/write pair into a single pipelined call (`pipe.exec()`), the same pattern [Deduplication](Deduplication) and [Topicality](Topicality) use — three round trips per scored post, not up to six. Without this, every `incr`/`expire`/`sadd` would be its own separate HTTP round trip to Upstash — a real cost at `PROCESSING_BATCH_SIZE` volume given Upstash's per-request latency and billing.
+Each of the three Redis-backed checks batches its own read/write pair into a single pipelined call (`pipe.exec()`), the same pattern [Deduplication](Deduplication) and [Topicality](Topicality) use — three round trips per scored post, not up to six. Without this, every `incr`/`expire`/`sadd` would be its own separate round trip to Redis — a real cost at `PROCESSING_BATCH_SIZE` volume given per-round-trip latency at that scale.
 
 ### Degrading on a Redis outage
 

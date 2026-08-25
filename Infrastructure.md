@@ -28,9 +28,9 @@ DNS management and domain proxying. Also handles Email Routing for the project's
 
 Stores post metadata and computed scores. We chose a managed Postgres provider with first-class branching support, so schema and pipeline changes can be tested against a staging database before touching production data. Schema changes are additive-only by policy (nullable/defaulted new columns, no drops/renames/type-narrowing in a single migration) — the backend services deploy sequentially, not atomically, so there's a routine multi-minute window where they run mismatched code, and a breaking schema change landing in that window would be a real problem.
 
-### Cache / counters — Redis (via Upstash)
+### Cache / counters — Redis (self-hosted Valkey on Railway)
 
-A serverless Redis instance holds sliding-window counters used for burst/topicality detection, plus dedup signature lookups and bot-filter velocity tracking. Serverless, pay-per-request Redis fits this workload well since traffic is bursty by nature. All of it is ephemeral, TTL'd state — Postgres holds every durable result, Redis is disposable.
+A self-hosted Valkey instance, running as its own Railway service on the same private network as the ingestion/processing/API services, holds sliding-window counters used for burst/topicality detection, plus dedup signature lookups and bot-filter velocity tracking. All of it is ephemeral, TTL'd state — Postgres holds every durable result, Redis is disposable, so the lack of managed backups/HA on this instance is a non-issue.
 
 ### Object storage — Cloudflare R2
 
@@ -63,7 +63,7 @@ Roughly, in order:
 1. Register a domain and point its DNS at Cloudflare.
 2. Create a Cloudflare account; set up Workers for static hosting and an R2 bucket for object storage.
 3. Create a managed Postgres database (we use Supabase) for post metadata and scores, with a separate branch or instance for staging.
-4. Create a serverless Redis instance (we use Upstash) for counters and dedup caching.
+4. Deploy a self-hosted Redis or Valkey instance (we run Valkey on Railway, alongside the app services) for counters and dedup caching.
 5. Create an always-on host for the ingestion/processing/API services (we use Railway), with separate staging and production environments for each.
 6. Set up a GitHub repo and connect it to your host for git-based deploys.
 7. Use a free-tier GPU notebook environment (Colab or Kaggle) for periodic model fine-tuning; everything else runs on CPU.
