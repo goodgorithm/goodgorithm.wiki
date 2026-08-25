@@ -164,7 +164,19 @@ How many already-scored Bluesky posts `recheck_moderation()` re-verifies against
 
 #### `MODERATION_RECHECK_INTERVAL_SECONDS` (optional, default `10`)
 
-How often `recheck_moderation()` runs, throttled independently of the main processing loop — deliberately *not* left unthrottled the way `purge_blocked_authors()` is, since this stage calls Bluesky's public AppView in batches rather than a cheap indexed DB join, and running it on every loop iteration would hammer that API hardest exactly when there's a large backlog to sweep (the same shape of problem `REFRESH_RANKINGS_INTERVAL_SECONDS`'s throttle guards against elsewhere). Still comfortably below `REFRESH_RANKINGS_INTERVAL_SECONDS`'s 30s default — the thing that actually gates a post becoming feed-visible — so this backstop gets a real chance to purge a bad post before it's ever ranked.
+How often `recheck_moderation()` runs, throttled independently of the main processing loop — this stage calls Bluesky's public AppView in batches, and running it on every loop iteration would hammer that API hardest exactly when there's a large backlog to sweep (the same shape of problem `REFRESH_RANKINGS_INTERVAL_SECONDS`'s throttle guards against elsewhere). Still comfortably below `REFRESH_RANKINGS_INTERVAL_SECONDS`'s 30s default — the thing that actually gates a post becoming feed-visible — so this backstop gets a real chance to purge a bad post before it's ever ranked.
+
+### Moderation blocklist and suppression lists
+
+See [Pipeline Internals](Pipeline-Internals#purge_blocked_authors)' `purge_blocked_authors()` section and [Pipeline Internals](Pipeline-Internals#fetch_moderation_lists)' `fetch_moderation_lists()` section (issue #88) for the mechanics.
+
+#### `PURGE_BLOCKED_AUTHORS_INTERVAL_SECONDS` (optional, default `60`)
+
+How often `purge_blocked_authors()` re-runs its DB-only sweep for already-ingested posts from a blocked author. Throttled for a different reason than `MODERATION_RECHECK_INTERVAL_SECONDS` above — this is a cheap, well-indexed DB join, not an external API call, but blocklist entries are rare, and `run_cycle()`'s own per-post check already blocks all *future* posts from a newly-blocked author instantly, so running this on every loop iteration (every few seconds under a real backlog) bought nothing.
+
+#### `MODERATION_LISTS_REFRESH_SECONDS` (optional, default `60`)
+
+How long `db.fetch_moderation_lists()`'s combined cache of `blocked_authors`/`suppressed_terms`/`suppressed_domains` stays valid before the next `run_cycle()` call re-queries all three tables. A moderator's edit still takes effect without a code change or restart, just within one cache window rather than the very next cycle.
 
 ### Author resolution
 
