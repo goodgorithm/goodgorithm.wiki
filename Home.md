@@ -11,6 +11,7 @@ For code, issues, and contributing, see the [GitHub repo](https://github.com/goo
 
 ## Dev
 
+- **[Local Development](Local-Development)** — running the full stack (Postgres, Redis, ingestion/processing/api/web) on your own machine instead of staging, from zero to a post flowing end to end.
 - **[Pipeline Internals](Pipeline-Internals)** — a deeper, implementation-level companion to the Algorithm page: the actual function-by-function structure of `processing/`'s pipeline, for anyone about to modify it.
 - **[API Internals](API-Internals)** — the same, for `api/`: how a raw DB row becomes `/feed`'s response, starting with `attachments.ts`'s Bluesky/Mastodon embed parsing.
 - **[Web Internals](Web-Internals)** — the same, for `web/`: the PWA-and-Capacitor-native dual-target build, infinite scroll and anti-repeat cursor persistence, and the score-bar scaling math.
