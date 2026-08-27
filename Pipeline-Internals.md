@@ -48,7 +48,7 @@ Four checks run per post, chained as `elif` branches so a post stops at its firs
 
 1. **Moderation blocklist** — an O(1) set lookup against `blocked_authors`, loaded via `db.fetch_moderation_lists()`'s cache (see [Configuration](Configuration)).
 2. **Content filter** — hashtag/self-label/spoiler-text matching (see [Content Policy](Content-Policy)).
-3. **Language filter** — the expensive part (fastText inference) only runs if a cheap boolean gate (`post.lang is None or post.source == "mastodon"`) already passed; see [Content Policy](Content-Policy) for why Bluesky's self-tagged posts are deliberately excluded from this re-check.
+3. **Language filter** — the expensive part (fastText inference) only runs if a cheap boolean gate already passed: `post.lang is None`, `post.source == "mastodon"`, or (for a tagged Bluesky post) `language_filter.bluesky_tag_needs_recheck(post.lang, post.text)` — a pure string check that's true when the primary `langs` value isn't English or the body is predominantly non-Latin script. See [Content Policy](Content-Policy) for why a Latin-script Bluesky post under an `en` tag is still exempt.
 4. **Context-dependency** — the one platform-differentiated check: a reply or a Mastodon quote-inline post either gets excluded outright or kept with a devalue multiplier. Classified once here, not re-derived later, so an "exclude" verdict skips the rest of this loop immediately and a "devalue" verdict's multiplier can flow straight into `RankablePost` further down without re-parsing `raw_json`.
 
 A post excluded by any of these never gets a `processed_posts` row at all — no dedup/bot-filter/topicality compute is spent on content that's about to be deleted anyway.
@@ -260,7 +260,9 @@ No `api/src/types.ts` change was needed — the wire shape (`FeedPostAuthor { di
 
 ## `language_filter.py`
 
-Detects whether a post's own text is confidently non-English, for the posts where a source-reported language tag can't be fully trusted. See CLAUDE.md's Non-English content filtering section and the [Content Policy](Content-Policy) page's Non-English content section for *why* this exists, which posts it runs on, and why it's deliberately not extended to Bluesky's tagged posts — this section only covers the mechanism.
+Detects whether a post's own text is confidently non-English, for the posts where a source-reported language tag can't be fully trusted. See CLAUDE.md's Non-English content filtering section and the [Content Policy](Content-Policy) page's Non-English content section for *why* this exists, which posts it runs on, and why a Latin-script Bluesky post under an `en` tag stays exempt — this section only covers the mechanism.
+
+`bluesky_tag_needs_recheck(lang, text)` is the pure-string gate `pipeline.py` uses to decide whether a *tagged* Bluesky post still reaches `is_non_english`: true when `is_english_lang_tag(lang)` is false (primary `langs` value isn't `en`/`en-*`) or `is_predominantly_non_latin(text)` is true. `is_predominantly_non_latin` strips URLs / `@mentions` / `#hashtags`, then counts letters whose Unicode name doesn't start with `LATIN` (so accented Latin — `á`, `ñ`, `ö` — still counts as Latin, and Spanish/German/French text isn't flagged); true when that fraction reaches `LANGUAGE_FILTER_NON_LATIN_RATIO`.
 
 ### Load-once-per-process, same shape as sentiment.py
 
@@ -273,6 +275,7 @@ Detects whether a post's own text is confidently non-English, for the posts wher
 ### Parameters
 
 - **`LANGUAGE_FILTER_CONFIDENCE_THRESHOLD`** (default `0.3`) — the minimum confidence for `is_non_english` to actually exclude; below this, an inconclusive read is treated as "not enough signal," not "assume non-English." See [Configuration](Configuration).
+- **`LANGUAGE_FILTER_NON_LATIN_RATIO`** (default `0.5`) — the fraction of a post's letters that must be non-Latin for `is_predominantly_non_latin` (and so `bluesky_tag_needs_recheck`) to override a self-reported `en` tag.
 - **`LANGUAGE_FILTER_FETCH_TIMEOUT_SECONDS`** (default `30`) — timeout for the one-time model download.
 - **`MODEL_URL`** — deliberately *not* an env var. It's a version pin baked into code, same treatment `pyproject.toml` gives `en_core_web_sm`'s wheel URL — upgrading the model version is a code change, not a config flip.
 

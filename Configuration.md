@@ -228,6 +228,10 @@ See the [Pipeline Internals](Pipeline-Internals#language_filterpy) page's `langu
 
 Minimum confidence for a post to actually be excluded as non-English — an inconclusive read below this is kept, not excluded.
 
+#### `LANGUAGE_FILTER_NON_LATIN_RATIO` (optional, default `0.5`)
+
+Fraction of a tagged Bluesky post's letters that must be outside the Latin script for the fastText re-check to run despite a self-reported `en` tag. Lower = more `en`-tagged Bluesky posts get re-checked.
+
 #### `LANGUAGE_FILTER_FETCH_TIMEOUT_SECONDS` (optional, default `30`)
 
 Timeout for the one-time fastText model download.
