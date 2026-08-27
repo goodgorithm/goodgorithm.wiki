@@ -52,9 +52,13 @@ A thin `fetch` wrapper. `BASE_URL` comes from `VITE_API_BASE_URL`, baked in at b
 
 `api/`'s generated file (`types.generated.ts`) is the actual `api/`↔`web/` contract (see CLAUDE.md's Versioning & migration section for the sync mechanism); this file re-exports it wholesale and layers `CATEGORY_LABELS` (display names) on top — genuinely web-only presentation data, not part of that contract, so it doesn't belong in the generated file.
 
+### `feedBootstrap.ts`
+
+`index.html`'s inline `<script>` starts the default `/v1/feed` request before this bundle downloads and parks the promise on `window.__feedBootstrap`. `consumeFeedBootstrap(category, cursor)` hands that promise back to `useFeed`'s first-page `queryFn` — **once**, and only when it actually matches: the default category (`arts_culture`, hardcoded here and in the inline script, kept equal to `useCategoryParam.ts`'s `DEFAULT_CATEGORY`) with no resume cursor. Every other call — a different category, a persisted cursor, a later page, no inline script at all — gets `null` and the caller does a normal `fetchFeed`. Consuming deletes `window.__feedBootstrap` so a later refetch can't reuse a stale response, and if the pre-started fetch rejected, React Query's retry re-invokes `queryFn`, gets `null` this time, and does a real request.
+
 ### `useFeed.ts`
 
-Wraps React Query's `useInfiniteQuery`. Reset state (`resetGenerations`) is keyed per-category, not a single shared counter — resetting "Kindness & Community" back to the top shouldn't also force "Technology" back to the top the next time you switch to it; each category's reset state is independent. `initialCursor` is recomputed (via `useMemo`) whenever the category or that category's reset generation changes, deliberately *not* frozen at mount — so switching category actually resumes *that* category's saved cursor (via `feedCursor.ts`) instead of reusing whatever cursor happened to be loaded when the hook first mounted.
+Wraps React Query's `useInfiniteQuery`. The first page's `queryFn` tries `consumeFeedBootstrap` (see above) before `fetchFeed`, so a cold load adopts the request the inline script already started instead of firing its own. Reset state (`resetGenerations`) is keyed per-category, not a single shared counter — resetting "Kindness & Community" back to the top shouldn't also force "Technology" back to the top the next time you switch to it; each category's reset state is independent. `initialCursor` is recomputed (via `useMemo`) whenever the category or that category's reset generation changes, deliberately *not* frozen at mount — so switching category actually resumes *that* category's saved cursor (via `feedCursor.ts`) instead of reusing whatever cursor happened to be loaded when the hook first mounted.
 
 ## `components/` — feed core
 
@@ -156,18 +160,21 @@ The React root plus global CSS/font imports — nothing beyond that. `createRoot
 
 ### `index.html` — static first-paint shell
 
-`index.html` is authored by hand (there's no SSR, same reason the OG/Twitter meta tags live in raw HTML — link-preview scrapers don't run JS). Beyond the head metadata it carries two things a plain Vite `index.html` wouldn't:
+`index.html` is authored by hand (there's no SSR, same reason the OG/Twitter meta tags live in raw HTML — link-preview scrapers don't run JS). Beyond the head metadata it carries things a plain Vite `index.html` wouldn't:
 
 - an inline critical `<style>` — the "Signal" palette tokens (copied verbatim from `theme.css`) plus the `.gg-shell-*` / `.gg-skel-*` rules for the shell below.
 - a static shell inside `#root`: a placeholder wordmark (inline SVG copy of `Logo.tsx`'s path data) + tagline + a skeleton feed (`.gg-skel-*`, the hand-kept twin of `FeedSkeleton.module.css`). `aria-hidden`, with a single visually-hidden `role="status"` "Loading feed…" alongside for screen-reader parity.
+- `<link rel="preconnect">` / `<link rel="dns-prefetch">` to the `api/` origin, and an inline `<script>` that starts the default `/v1/feed` fetch immediately (see `feedBootstrap.ts` for the handoff). `__API_BASE__` in both is substituted by `vite.config.ts`'s `prepaintOptimizations` plugin. The script only pre-fetches when the URL has no `?category=` and no fresh resume cursor; its `arts_culture` / `limit=20` / cursor-key literals are hand-synced with `useCategoryParam.ts` / `client.ts` / `feedCursor.ts`. It runs on the Capacitor build too — harmless, and it pre-warms the same request.
 
-This paints a large contentful element at roughly TTFB instead of after the JS bundle downloads and a live `/v1/feed` fetch completes — the Largest Contentful Paint fix from issue #109. React discards the shell on mount. Three copies must be kept in sync by hand: the inline `<style>` tokens ↔ `theme.css`, the `.gg-skel-*` rules ↔ `FeedSkeleton.module.css`, the inline mark ↔ `Logo.tsx`. Removing the remaining render-blocking cost (the Vite-injected stylesheet still blocks first paint; the feed fetch still starts only after React mounts) is issue #110.
+The shell paints a card-shaped block at roughly TTFB instead of after the JS bundle downloads; the inline fetch means the feed round-trip overlaps JS download/parse instead of following React's mount. React discards the shell on mount. Kept in sync by hand: the inline `<style>` tokens ↔ `theme.css`, the `.gg-skel-*` rules ↔ `FeedSkeleton.module.css`, the inline mark ↔ `Logo.tsx`, the bootstrap literals ↔ `useCategoryParam.ts`/`client.ts`/`feedCursor.ts`.
 
 ### `theme.css` / `index.css`
 
 The "Signal" palette (see CLAUDE.md's Visual identity section) as CSS custom properties, light values on `:root`, dark values under `prefers-color-scheme: dark` — no manual toggle exists anywhere in this app.
 
 ### `vite.config.ts`
+
+`prepaintOptimizations()` is a small inline plugin (no dependency) with one `transformIndexHtml` hook (`order: "post"`). Always: substitutes `__API_BASE__` → `VITE_API_BASE_URL` (captured mode-aware in `configResolved`, so it works for `--mode staging`, CI, and Playwright's injected env alike). Build only (`ctx.bundle` present): `<link rel="modulepreload">` the entry chunk, `<link rel="preload" as="font">` the Latin Manrope woff2 (both hashed names, read from the bundle), and rewrite the app stylesheet `<link>` to `media="print" onload="this.media='all'"` plus a `<noscript>` twin so it doesn't render-block first paint — the shell's inline `<style>` already covers what paints before the JS-driven React tree.
 
 `VitePWA`'s `registerType: "autoUpdate"` drives `UpdatePrompt.tsx`'s behavior above. `navigateFallbackDenylist` excludes `/robots.txt`/`/sitemap.xml` from Workbox's `NavigationRoute` — without it, a direct visit to either would silently serve the cached SPA shell instead of the real file, to any visitor who already has the service worker installed. Deliberately **no `runtimeCaching` entry** for the `api/` origin: the default `generateSW` strategy only precaches build output and never intercepts cross-origin fetches unless a rule is added for them, so the correct move is *not adding one* — a live-ranked feed silently serving cached/stale posts while offline would misrepresent itself, cutting against this project's transparency stance. `FeedStatus.tsx`'s `FeedError` is what a user sees offline instead. Don't "helpfully" add caching here without re-litigating that decision first.
 
