@@ -70,6 +70,12 @@ Posts are deduped by `id` client-side, keeping the first (earlier-page) occurren
 
 Loading/empty/error presentational states. `FeedError` deliberately never shows stale/cached posts — a live-ranked feed silently serving old data offline would misrepresent itself, which is why `vite.config.ts` has no `runtimeCaching` rule for the `api/` origin (see below); this component is what a user actually sees offline instead of a stale feed.
 
+`FeedLoading` (the plain `role="status"` "Loading feed…" line) is used only for the bottom-of-list next-page fetch. The feed's *initial* load renders `FeedSkeleton` instead.
+
+### `FeedSkeleton.tsx`
+
+Placeholder cards shown while the feed's first page is pending, in place of `FeedLoading`, so a large contentful element is on screen early (Core Web Vitals LCP). `aria-hidden`; kept dimensionally close to `PostCard.module.css`'s `.card` so swapping in real posts costs little layout shift. It has a pre-hydration twin — the static shell in `index.html` (see Root below) — authored by hand because there's no SSR; the `.gg-skel-*` rules in that file's inline `<style>` and `FeedSkeleton.module.css` are kept visually in sync by hand.
+
 ### `PostCard.tsx`
 
 Composition root for a single post — header (source badge, author, relative time), text, entities, attachments, footer (permalink, report link, score details). `reportUrl` deep-links to the moderation-report GitHub issue template, pre-filled with the post's permalink under the template's own "Post or account" heading — GitHub's standard query-param pre-fill for `.md`-style issue templates, no backend involved. The reporter fills in "What's wrong" themselves; a moderator reviews and acts by hand (see the [Content Policy](Content-Policy) page).
@@ -146,7 +152,16 @@ Owns the `QueryClient` singleton, table-driven static-page routing (`CONTENT_PAG
 
 ### `main.tsx`
 
-The React root plus global CSS/font imports — nothing beyond that.
+The React root plus global CSS/font imports — nothing beyond that. `createRoot(...).render()` (client render, not `hydrateRoot`) — it replaces `#root`'s children on its first commit, which is what lets `index.html` ship a static shell inside `#root` with no cleanup code.
+
+### `index.html` — static first-paint shell
+
+`index.html` is authored by hand (there's no SSR, same reason the OG/Twitter meta tags live in raw HTML — link-preview scrapers don't run JS). Beyond the head metadata it carries two things a plain Vite `index.html` wouldn't:
+
+- an inline critical `<style>` — the "Signal" palette tokens (copied verbatim from `theme.css`) plus the `.gg-shell-*` / `.gg-skel-*` rules for the shell below.
+- a static shell inside `#root`: a placeholder wordmark (inline SVG copy of `Logo.tsx`'s path data) + tagline + a skeleton feed (`.gg-skel-*`, the hand-kept twin of `FeedSkeleton.module.css`). `aria-hidden`, with a single visually-hidden `role="status"` "Loading feed…" alongside for screen-reader parity.
+
+This paints a large contentful element at roughly TTFB instead of after the JS bundle downloads and a live `/v1/feed` fetch completes — the Largest Contentful Paint fix from issue #109. React discards the shell on mount. Three copies must be kept in sync by hand: the inline `<style>` tokens ↔ `theme.css`, the `.gg-skel-*` rules ↔ `FeedSkeleton.module.css`, the inline mark ↔ `Logo.tsx`. Removing the remaining render-blocking cost (the Vite-injected stylesheet still blocks first paint; the feed fetch still starts only after React mounts) is issue #110.
 
 ### `theme.css` / `index.css`
 
