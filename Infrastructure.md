@@ -54,7 +54,7 @@ Code and version history live in the public GitHub repo. Public documentation �
 
 ### Monitoring — Healthchecks.io & Better Stack
 
-Healthchecks.io provides dead-man's-switch heartbeat monitoring for the ingestion and processing services (per environment) — catching silent failures where a service keeps crash-looping and restarting without ever surfacing as an infra-level alert. Better Stack runs external uptime checks against the API's health endpoint and the web frontend, in both environments.
+Healthchecks.io provides dead-man's-switch heartbeat monitoring for the ingestion and processing services (per environment) — catching silent failures where a service keeps crash-looping and restarting without ever surfacing as an infra-level alert. Better Stack runs external uptime checks against the API's health endpoint and the web frontend in both environments, plus two production-only checks against `ingestion/`'s and `processing/`'s `GET /health/strict` — which returns `503` when that service reports `status: "degraded"`, so a degraded-but-still-running backend service pages instead of staying invisible until someone looks. Checked every ~3 minutes, alert after 2 consecutive failures.
 
 ## Setting up an equivalent stack
 

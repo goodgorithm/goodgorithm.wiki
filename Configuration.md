@@ -132,6 +132,16 @@ Dead-man's-switch ping URL (e.g. a Healthchecks.io check), pinged once per fully
 
 HTTP timeout for the heartbeat ping request itself.
 
+### Status endpoint
+
+#### `PORT` (optional, default `8080`)
+
+The port `infra/status_server.py` binds for `GET /health` and `GET /health/strict`. Railway sets this per service; unset falls to `8080`. (`ingestion/` reads the same `PORT` env var for its own status server, and `api/` reuses the name for its Fastify port — three separate services, no need to keep the values matching.)
+
+#### `STATUS_STALE_CYCLE_SECONDS` (optional, default `900`)
+
+If the last fully-successful processing cycle is older than this, `/health` reports `status: "degraded"` (with a synthetic `degraded.cycle` entry) and `/health/strict` returns `503` — catching a loop that wedged without crashing, which the heartbeat alone can't distinguish from a slow cycle. Set well above the idle cycle gap (`PROCESSING_INTERVAL_SECONDS` plus one cycle's work — order of 5–6 min by default), with the production monitor's own debounce on top. Before the first cycle of a fresh process completes, the age is measured from process start, so a deploy gets a grace window rather than an immediate false "stale."
+
 ### Cycle cadence
 
 See the [Pipeline Internals](Pipeline-Internals#mainpy) page's `main.py` section for the shared throttling pattern these all use.
