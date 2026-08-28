@@ -54,6 +54,10 @@ Comma-separated list of Mastodon instance domains to poll. See the [Mastodon](Ma
 
 How often each instance's public timeline is polled, and how long a single poll request waits before timing out. One pair of values applies to every instance in `MASTODON_INSTANCES`.
 
+### `MASTODON_DEGRADED_ERROR_RATIO` (optional, default `1.0`)
+
+Fraction of currently-polled Mastodon instances that must be erroring for `/health`'s `status` (and `/health/strict`'s `503`) to report `"degraded"`. `1.0` = all of them: only a systemic polling failure counts, not one or two public instances flaking — that's routine and stays visible only in the per-instance `mastodon` map. Set `0.5` for "majority". Must be in `(0, 1]` (validated at startup). See the [Ingestion Internals](Ingestion-Internals) page's `computeStatus` section.
+
 ### `HEARTBEAT_URL_INGESTION` (optional) / `HEARTBEAT_INTERVAL_MS` (optional, default `300000`)
 
 Dead-man's-switch ping URL (e.g. a Healthchecks.io check) and how often to check whether to ping it. Unset URL means no heartbeat is sent — never blocks startup either way. Pings only if at least one post was actually inserted since the last check, since a quiet zero-insert window is exactly the failure this exists to catch (see the [Infrastructure](Infrastructure) page's Monitoring section).
