@@ -38,7 +38,7 @@ These combine into a weighted score — velocity 40%, self-duplication 35%, lexi
 
 Combines two signals:
 
-**TF-IDF salience** — within each processing batch, a post is scored by the mean weight of its top 3 TF-IDF terms, so it's judged by its most distinctive words, not diluted by length.
+**TF-IDF salience** — within each processing batch, a post is scored by the mean weight of its top 3 TF-IDF terms, so it's judged by its most distinctive words, not diluted by length. Discounts pull down posts dominated by one repeated word and posts with almost no words at all (a bare hashtag, a link plus a word, an emoji string) — a couple of rare tokens aren't a topic.
 
 **Entity burst** — [spaCy](https://spacy.io)'s named-entity recognizer extracts people, organizations, places, events, and similar entities. Each mention bumps a short-lived (3-hour) Redis counter per entity across the whole incoming stream. A post mentioning an entity currently spiking (up to 5 mentions in that window) gets its topicality score boosted, up to double.
 

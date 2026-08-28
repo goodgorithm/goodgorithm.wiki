@@ -356,7 +356,15 @@ How many of a post's top TF-IDF-weighted terms are averaged for its salience sco
 
 #### `TOPICALITY_LENGTH_NORM_ALPHA` (optional, default `0.3`)
 
-Exponent that discounts a post's raw TF-IDF salience by its distinct-term count, correcting a structural length bias (see the [Topicality](Topicality) page).
+Exponent that discounts a post's raw TF-IDF salience by `token_count ^ ALPHA`, correcting a structural length bias (see the [Topicality](Topicality) page).
+
+#### `TOPICALITY_DIVERSITY_PENALTY_GAMMA` (optional, default `0.5`)
+
+Exponent on a further discount by `(token_count / nnz) ^ GAMMA` — catches a long post dominated by one or a few repeated words, which the length discount alone misses (see the [Topicality](Topicality) page).
+
+#### `TOPICALITY_MIN_DISTINCT_TERMS` (optional, default `3`)
+
+Distinct-term floor: a post with fewer than this many surviving distinct terms has its topicality scaled by `min(1, nnz / this)` and is denied the entity-burst boost — a near-wordless post (bare hashtag, link plus a word, emoji string) has no topic to score. Must be at least 1 (validated at startup — it's used as a divisor). `nnz >= this` is completely unaffected. See the [Topicality](Topicality) page.
 
 #### `TOPICALITY_BURST_THRESHOLD` / `TOPICALITY_BURST_BOOST_WEIGHT` / `TOPICALITY_BURST_TTL_SECONDS` (optional, default `5` / `1.0` / `10800`)
 
