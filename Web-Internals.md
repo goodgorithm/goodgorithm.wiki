@@ -102,9 +102,11 @@ Small, purely presentational — a tag list, a source label lookup, and a `forma
 
 Dispatches `post.attachments` by `kind` into the matching renderer. `VideoPlayer` (and transitively `hls.js`) is `React.lazy`-loaded — most posts carry no video, and even video-bearing ones on Safari don't need `hls.js` at all (see `VideoPlayer.tsx` below) — this cut the main JS bundle roughly in half (see CLAUDE.md's Performance & staging cost section for the exact before/after numbers).
 
+A `priority` boolean threads through from `Feed.tsx` (`index === 0` — the top card) via `PostCard` to here, and on to `ImageGrid` / `LinkCard`. Its job is a Core Web Vitals LCP one: the top card's image is almost always the LCP element, so it should load eagerly at high priority rather than be lazy-deferred. `PostAttachments` makes sure only **one** `<img>` per card is ever boosted — it forwards `priority` to `ImageGrid`, but to `LinkCard` only when the post has no image grid ahead of it.
+
 ### `ImageGrid.tsx`
 
-Caps display at 4 images (`shown = images.slice(0, 4)`), with a count-based CSS class (`count1`–`count4`) driving the grid layout per image count.
+Caps display at 4 images (`shown = images.slice(0, 4)`), with a count-based CSS class (`count1`–`count4`) driving the grid layout per image count. With `priority` set, `shown[0]` renders `loading="eager" fetchpriority="high"` (the LCP image); every other image is `loading="lazy"`. The `style={{ aspectRatio }}` box reservation is unrelated (CLS, not LCP) — keep it whatever `priority` is.
 
 ### `LinkCard.tsx`
 
