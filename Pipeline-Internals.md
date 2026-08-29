@@ -63,7 +63,7 @@ Both follow the same shape: build a `{post_id: url_or_uri}` map first, collect t
 
 #### 5. Per-post scoring loop
 
-For each surviving post: bot score, sentiment score, and `base_score` (`positivity × topicality × recency_decay × context_penalty` — see the [Algorithm](Algorithm) page's Base score section) get computed, plus category. Category is deliberately kept outside `RankablePost`/`ranking.py` — a post-hoc filter on the existing score, not a ranking input (see `CLAUDE.md`'s Category taxonomy section). The resolved quote/thumbnail content from step 4 joins the row here too.
+For each surviving post: bot score, sentiment score, and `base_score` (`positivity × topicality × recency_decay × context_penalty × link_share_penalty` — see the [Algorithm](Algorithm) page's Base score section) get computed, plus category. Category is deliberately kept outside `RankablePost`/`ranking.py` — a post-hoc filter on the existing score, not a ranking input (see `CLAUDE.md`'s Category taxonomy section). The resolved quote/thumbnail content from step 4 joins the row here too.
 
 #### 6. Upsert and return
 
@@ -198,6 +198,17 @@ Any one of these is sufficient to exclude:
 ### Parameters
 
 - **`CONTEXT_DEPENDENCY_BLUESKY_DEVALUE_MULTIPLIER`** (default `0.4`) — the `base_score` multiplier applied to a Bluesky reply to a different author. See [Configuration](Configuration).
+
+## `link_share.py`
+
+A second `base_score` devalue multiplier source alongside `context_dependency.py`, for a different low-value shape: a "bare link-share" — a post whose own text (URLs and hashtags stripped, whitespace collapsed, casefolded) is empty or a verbatim substring of its link card's title, i.e. an auto-crosspost or a link drop with no take of its own. `classify` returns `LINK_SHARE_DEVALUE_MULTIPLIER` (default `0.4`) in that case, `1.0` otherwise.
+
+Unlike `context_dependency.py`, this only ever devalues, never excludes, so it runs in `run_cycle`'s per-post scoring loop rather than the earlier filter loop. It reads the card title from the platform's structured embed (`app.bsky.embed.external.title` for Bluesky, `card.title` for Mastodon) — no card, no devalue. Text-length is capped by `LINK_SHARE_MAX_ORIGINAL_CHARS` (default `200`): a post carrying more of its own words than that is never treated as bare, whatever the substring check says. The check deliberately uses local regex stripping rather than `util/text_normalize.normalize_text`, whose `split_camel_hashtags` would expand `#DallasCowboys` into words and break the substring match for a genuine bare share. See the [Ranking](Ranking#bare-link-share-devaluation) page.
+
+### Parameters
+
+- **`LINK_SHARE_DEVALUE_MULTIPLIER`** (default `0.4`) — the `base_score` multiplier for a bare link-share. Validated `0 < x ≤ 1` at startup. See [Configuration](Configuration).
+- **`LINK_SHARE_MAX_ORIGINAL_CHARS`** (default `200`) — the ceiling on a post's own stripped text length for it to still count as bare.
 
 ## `quote_resolver.py`
 

@@ -4,11 +4,19 @@ How the eligible pool gets turned into an ordered `rank_score` every cycle. See 
 
 ## Base score, eligibility, and the ranking window
 
-`compute_base_score` is pure content-derived multiplication — `positivity(sentiment) × topicality × recency_decay × context_penalty` — computed for every fetched post unconditionally in `run_cycle`, not just the ones that end up ranked.
+`compute_base_score` is pure content-derived multiplication — `positivity(sentiment) × topicality × recency_decay × context_penalty × link_share_penalty` — computed for every fetched post unconditionally in `run_cycle`, not just the ones that end up ranked. `context_penalty` (`context_dependency.py`) and `link_share_penalty` (`link_share.py`) are both sub-`1.0` devalue multipliers a post either earns or doesn't; both are `1.0` for the large majority of posts. Both are computed once in `run_cycle` and persisted on `processed_posts`, then read straight back by `refresh_rankings` — it re-ranks off the stored columns and never revisits `raw_json`.
 
 `recency_decay` is a standard exponential half-life: `0.5 ** (age_hours / RANKING_HALF_LIFE_HOURS)`. Because `compute_base_score` runs on arbitrarily old posts (backlog/boosted ingestion can surface content genuinely months old), the decayed value can underflow Postgres's `REAL` (float4) column — still a valid nonzero Python float, but too small for `REAL` to store, raising `NumericValueOutOfRange` on write. `MIN_DECAY` (`1e-30`, comfortably above float4's ~1.4e-45 underflow floor) snaps anything below it to exactly `0.0` instead — both safely representable and the semantically correct value for "no recency weight left." This is a correctness-tied implementation constant, not an operator tunable, so it's deliberately not an env var.
 
 `rank_posts` only ever ranks a *subset* of scored posts: `filter_eligible` first drops bot-flagged, non-canonical (dedup loser), and below-threshold-sentiment posts, then a time window (`RANKING_MMR_WINDOW_HOURS`) drops anything too old. See `CLAUDE.md`'s Data retention section for why the window is left at 72h even though 24h data retention effectively caps it tighter today — don't "fix" that mismatch without reading that section first.
+
+## Bare link-share devaluation
+
+A "bare link-share" is a post carrying a link card whose own text adds nothing beyond the card's own title — a WordPress/Buffer/dlvr.it/RSS auto-crosspost, or a manual "here's a link" with no take of its own. On `?category=all` these dominate the feed. They're low-value there but not *bad* (some are genuine must-read reshares), so `link_share.py` produces a `base_score` devalue multiplier (`LINK_SHARE_DEVALUE_MULTIPLIER`, default `0.4`), not a hard exclude the way `content_filter.py` / `context_dependency.py` do.
+
+There is no structural marker to key off — Mastodon's `card.type` is `"link"` for a personal blog, a news story and a YouTube video alike, and Bluesky's `app.bsky.embed.external` is just as undifferentiated. The signal is purely behavioral: a link card is present, and the post's own text — URLs and hashtags stripped, whitespace collapsed, casefolded — is either empty or a verbatim substring of the card title. `LINK_SHARE_MAX_ORIGINAL_CHARS` (default `200`) caps how much of its own text a post can carry and still count as "bare"; above it, never devalue. The substring test is deliberately strict rather than a tuned fuzzy-similarity threshold — requiring the *whole* stripped text inside the title is already precise enough (a genuine one-line take plus a link is not a substring of the headline), and a strict rule has nothing to drift.
+
+`link_share.classify` runs in `run_cycle`'s scoring loop, not the earlier filter loop where `context_dependency` runs — it can only ever devalue, never exclude, so there's nothing for it to do before dedup/bot/topicality.
 
 ## MMR, briefly
 
@@ -49,6 +57,8 @@ Textbook greedy MMR recomputes, for every remaining candidate on every round, it
 - **`RANKING_MMR_LAMBDA`** (default `0.7`) — MMR's relevance/diversity trade-off.
 - **`RANKING_SIMILARITY_TFIDF_WEIGHT`** / **`RANKING_SIMILARITY_ENTITY_WEIGHT`** (default `0.5`/`0.5`) — how the two content-similarity signals combine.
 - **`RANKING_SIMILARITY_AUTHOR_WEIGHT`** (default `10.0`) — how strongly same-author posts count as "similar" for MMR's diversity penalty. Deliberately much larger than `TFIDF_WEIGHT`/`ENTITY_WEIGHT` — see the "MMR, briefly" section above for why. See [Content Policy](Content-Policy)'s source-diversity section for why this exists as a goal, not just a mechanism.
+- **`LINK_SHARE_DEVALUE_MULTIPLIER`** (default `0.4`) — the `base_score` multiplier for a bare link-share (see the section above). Validated `0 < x ≤ 1` at startup.
+- **`LINK_SHARE_MAX_ORIGINAL_CHARS`** (default `200`) — the ceiling on a post's own stripped text length for it to still count as a bare link-share.
 
 ## How this evolves
 

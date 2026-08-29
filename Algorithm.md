@@ -53,10 +53,10 @@ Output is a single score from -1 to 1. If no trained model can be loaded, the pi
 Every post gets a single content-derived base score:
 
 ```
-base_score = positivity(sentiment) × topicality × recency_decay
+base_score = positivity(sentiment) × topicality × recency_decay × context_penalty × link_share_penalty
 ```
 
-`positivity` is the sentiment score floored at zero. `recency_decay` halves every 12 hours and is a pure function of post age. There is no field anywhere in this computation that could carry a like, repost, or follower count, even accidentally.
+`positivity` is the sentiment score floored at zero. `recency_decay` halves every 12 hours and is a pure function of post age. `context_penalty` and `link_share_penalty` are content-derived devalue multipliers, `1.0` for most posts: the first down-weights a Bluesky reply to a different author, the second a "bare link-share" whose own text adds nothing beyond its link card's title. There is no field anywhere in this computation that could carry a like, repost, or follower count, even accidentally.
 
 ## 7. Ranking (MMR)
 

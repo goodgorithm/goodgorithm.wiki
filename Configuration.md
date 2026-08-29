@@ -302,6 +302,18 @@ See the [Pipeline Internals](Pipeline-Internals#context_dependencypy) page's `co
 
 The `base_score` multiplier applied to a Bluesky reply to a different author, instead of excluding it outright the way Mastodon's equivalent context-dependent posts are.
 
+### Bare link-share devaluation
+
+See the [Pipeline Internals](Pipeline-Internals#link_sharepy) page's `link_share.py` section and the [Ranking](Ranking#bare-link-share-devaluation) page for the full reasoning.
+
+#### `LINK_SHARE_DEVALUE_MULTIPLIER` (optional, default `0.4`)
+
+The `base_score` multiplier applied to a "bare link-share" — a post whose own text (URLs and hashtags stripped) is empty or a verbatim substring of its link card's title. Down-weighted, not excluded. Validated `0 < x ≤ 1` at startup.
+
+#### `LINK_SHARE_MAX_ORIGINAL_CHARS` (optional, default `200`)
+
+The ceiling on a post's own stripped text length for it to still count as a bare link-share — above this many characters the post has a take of its own and is never devalued, whatever the substring check says.
+
 ### Data retention
 
 #### `RETENTION_HOURS` (optional, default `24`)
