@@ -4,6 +4,18 @@ Everything needed to run the full stack — Postgres, Redis, `ingestion`/`proces
 
 For per-service install/run/test commands once everything's wired up, see `CLAUDE.md`'s Development section — this page covers the gap that section doesn't: where `DATABASE_URL`/`REDIS_URL` actually come from locally, and the order to bring things up in.
 
+- [Prerequisites](#prerequisites)
+- [What you'll end up running](#what-youll-end-up-running)
+- [1. Local Postgres (Supabase CLI)](#1-local-postgres-supabase-cli)
+- [2. Local Redis (Valkey)](#2-local-redis-valkey)
+- [3. R2 — skip it](#3-r2--skip-it)
+- [4. Wiring `.env` per service](#4-wiring-env-per-service)
+- [5. Order of operations, with checkpoints](#5-order-of-operations-with-checkpoints)
+- [Lightweight-by-default settings](#lightweight-by-default-settings)
+- [What can't be made local](#what-cant-be-made-local)
+- [Troubleshooting](#troubleshooting)
+- [Also see](#also-see)
+
 ## Prerequisites
 
 - **Docker Desktop**, installed *and running* (`docker info` must succeed, not just `docker --version`) — the Supabase CLI's local stack runs as Docker containers, and so does local Redis.

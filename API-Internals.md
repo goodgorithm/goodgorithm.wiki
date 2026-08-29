@@ -2,6 +2,16 @@
 
 A deeper, implementation-level companion for `api/` — the actual function-by-function structure of the service and the reasoning behind it, for anyone about to modify it. One `##` section per source file. Feature-level policy reasoning — why a field gets included, why a category exists — stays in `CLAUDE.md` and on the [Content Policy](Content-Policy) page; this page only covers how the code itself is put together.
 
+- [`attachments.ts`](#attachmentsts)
+- [`db.ts`](#dbts)
+- [`routes/feed.ts`](#routesfeedts)
+- [`routes/health.ts`](#routeshealthts)
+- [`types.ts`](#typests)
+- [`pagination.ts`](#paginationts)
+- [`permalink.ts`](#permalinkts)
+- [`app.ts`](#appts)
+- [`server.ts`](#serverts)
+
 ## `attachments.ts`
 
 Turns a raw `processed_posts`/`raw_posts` row into the `Attachment[]` array and `sensitive` flag `/feed` actually serves. See `CLAUDE.md`'s Post attachments & embeds section for the full *why* — why this lives in `api/` and does zero network calls of its own (pure string-templating off already-stored data), why video/quote resolution work the way they do on the `processing/` side. This page only covers the parsing mechanism.
@@ -20,7 +30,7 @@ Both `parseBlueskyExternal` (Bluesky link cards) and `parseMastodonCard` (Mastod
 
 ### Quote posts and `recordWithMedia`'s nesting
 
-`parseBlueskyQuote` only builds a quote attachment when the referenced AT-URI's collection is `app.bsky.feed.post` — a generic Bluesky record reference can just as easily point at a list, starter pack, or feed generator, none of which are a "quote" in this product's sense. `app.bsky.embed.recordWithMedia` (a quote with attached media) nests the actual quote record one level deeper than a plain `app.bsky.embed.record` does — `embed.record.record`, not `embed.record` — the same nesting fact `processing/`'s `quote_resolver.py` extracts on the Python side (see its [Pipeline Internals](Pipeline-Internals#quote_resolverpy) section); both sides learned this from the same real row, and both must keep agreeing on it since there's no shared type across that language boundary.
+`parseBlueskyQuote` only builds a quote attachment when the referenced AT-URI's collection is `app.bsky.feed.post` — a generic Bluesky record reference can just as easily point at a list, starter pack, or feed generator, none of which are a "quote" in this product's sense. `app.bsky.embed.recordWithMedia` (a quote with attached media) nests the actual quote record one level deeper than a plain `app.bsky.embed.record` does — `embed.record.record`, not `embed.record` — the same nesting fact `processing/`'s `quote_resolver.py` extracts on the Python side (see the [Bluesky AppView Resolvers](Bluesky-AppView-Resolvers#quote_resolverpy) page); both sides learned this from the same real row, and both must keep agreeing on it since there's no shared type across that language boundary.
 
 ### `isSensitive`: two independent signals, computed defensively
 

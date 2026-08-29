@@ -4,7 +4,7 @@ How a post gets assigned one of the 4 categories (`science_technology`, `arts_cu
 
 ## Two paths, one process-wide choice
 
-Exactly the same shape as [sentiment scoring](Pipeline-Internals#sentimentpy): a trained model if it loads, a simpler rule-based fallback if it doesn't, decided once per process and never revisited mid-run.
+Exactly the same shape as [sentiment scoring](Sentiment): a trained model if it loads, a simpler rule-based fallback if it doesn't, decided once per process and never revisited mid-run.
 
 - **`category_model.py`** — a TF-IDF + one-vs-rest logistic regression classifier, trained on a trimmed subset of `cardiffnlp/tweet_topic_multi` and exported to ONNX (`training/category_classifier.ipynb`; see the `release-category-classifier` skill to train/publish a new version). This is the primary mechanism when available.
 - **`taxonomy.py`** — a hand-curated keyword/phrase lookup table. The whole-process fallback for when the classifier can't load at all (R2 unconfigured, network error, nothing published yet) — the direct parallel to VADER's role for the sentiment CNN.
@@ -23,7 +23,7 @@ Unlike `sentiment.py` (no threshold — every post gets a score), the classifier
 
 ## Why category_model.py has no tunable env vars
 
-`dedup.py`, `bot_filter.py`, and `topicality.py` all have thresholds baked into `processing/`'s own code, which is why those got `{MODULE}_*` env vars. `category_model.py` has no equivalent — its one tunable number (`confidence_threshold`) is data that ships with the trained model, resolved at load time, not a code-level constant. There's nothing here to env-configure. (`sentiment.py` has no threshold at all, baked-in or otherwise — every post always gets a score, no abstain concept; the only sentiment-related cutoff is `ranking.py`'s own `>= 0.3` eligibility floor, entirely outside this file. See [Pipeline Internals](Pipeline-Internals#sentimentpy).)
+`dedup.py`, `bot_filter.py`, and `topicality.py` all have thresholds baked into `processing/`'s own code, which is why those got `{MODULE}_*` env vars. `category_model.py` has no equivalent — its one tunable number (`confidence_threshold`) is data that ships with the trained model, resolved at load time, not a code-level constant. There's nothing here to env-configure. (`sentiment.py` has no threshold at all, baked-in or otherwise — every post always gets a score, no abstain concept; the only sentiment-related cutoff is `ranking.py`'s own `>= 0.3` eligibility floor, entirely outside this file. See [Sentiment](Sentiment).)
 
 ## Why taxonomy.py's term lists aren't env vars either
 
@@ -48,7 +48,7 @@ A separate, smaller gap is known and accepted rather than fixed: skl2onnx's expo
 
 ## Batching
 
-The category classifier's export uses `skl2onnx`'s `StringTensorType([None, 1])`, a genuinely dynamic first dimension — `sentiment.py`'s CNN has the equivalent (`torch.onnx.export`'s `dynamic_axes`), see the [Pipeline Internals](Pipeline-Internals#sentimentpy) page's Batching section. So `run_cycle` calls `category_model.categorize_batch(kept_posts, topicality_results)` once per cycle instead of looping `categorize()` per post — one ONNX inference call for the whole batch, same shape as [Topicality](Topicality)'s batched spaCy pass. `categorize()`/`_categorize_with_model` remain as single-post wrappers around the batch primitives (`categorize_batch`/`_categorize_with_model_batch`), matching `extract_entities_typed`'s relationship to `extract_entities_typed_batch`.
+The category classifier's export uses `skl2onnx`'s `StringTensorType([None, 1])`, a genuinely dynamic first dimension — `sentiment.py`'s CNN has the equivalent (`torch.onnx.export`'s `dynamic_axes`), see the [Sentiment](Sentiment#batching) page's Batching section. So `run_cycle` calls `category_model.categorize_batch(kept_posts, topicality_results)` once per cycle instead of looping `categorize()` per post — one ONNX inference call for the whole batch, same shape as [Topicality](Topicality)'s batched spaCy pass. `categorize()`/`_categorize_with_model` remain as single-post wrappers around the batch primitives (`categorize_batch`/`_categorize_with_model_batch`), matching `extract_entities_typed`'s relationship to `extract_entities_typed_batch`.
 
 ## How this evolves
 

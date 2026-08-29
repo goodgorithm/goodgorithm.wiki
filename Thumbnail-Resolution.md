@@ -4,7 +4,7 @@ Fills in a link-card thumbnail when the source platform didn't capture one — a
 
 ## Why this is a real SSRF surface, and how it's defended
 
-`resolve_thumbnail` fetches whatever URL a post links to — unlike [`quote_resolver.py`](Pipeline-Internals#quote_resolverpy)'s calls to Bluesky's own fixed, trusted AppView host, this is an arbitrary URL a random poster put in their post. Without a defense, a malicious post could link to something like a cloud metadata endpoint (`169.254.169.254`, which on most cloud providers serves credentials to anything running on that machine) or an internal service, and this code would dutifully fetch it on the server's behalf — a textbook [SSRF (Server-Side Request Forgery)](https://owasp.org/www-community/attacks/Server_Side_Request_Forgery) vulnerability.
+`resolve_thumbnail` fetches whatever URL a post links to — unlike [`quote_resolver.py`](Bluesky-AppView-Resolvers#quote_resolverpy)'s calls to Bluesky's own fixed, trusted AppView host, this is an arbitrary URL a random poster put in their post. Without a defense, a malicious post could link to something like a cloud metadata endpoint (`169.254.169.254`, which on most cloud providers serves credentials to anything running on that machine) or an internal service, and this code would dutifully fetch it on the server's behalf — a textbook [SSRF (Server-Side Request Forgery)](https://owasp.org/www-community/attacks/Server_Side_Request_Forgery) vulnerability.
 
 `_is_safe_public_url` is the required gate, not an optional extra, and it does two things a naive check wouldn't:
 
@@ -33,7 +33,7 @@ The matched `content` attribute value is HTML-entity-unescaped (`html.unescape`)
 - **`THUMBNAIL_RESOLVER_REQUEST_TIMEOUT_SECONDS`** (default `10`) — per-request HTTP timeout.
 - **`THUMBNAIL_RESOLVER_MAX_REDIRECTS`** (default `3`) — how many redirect hops `_fetch_html` will follow before giving up.
 - **`THUMBNAIL_RESOLVER_MAX_RESPONSE_BYTES`** (default `2097152` = 2MB) — how much of a page's body is read looking for `og:image`/`twitter:image`.
-- **`USER_AGENT`** — deliberately *not* an env var. It's a project identity string sent to third-party servers, not an operator-tunable setting, same reasoning as [Quote Resolution](Pipeline-Internals#quote_resolverpy)'s `APPVIEW_BASE` (`util/bluesky_appview.py`).
+- **`USER_AGENT`** — deliberately *not* an env var. It's a project identity string sent to third-party servers, not an operator-tunable setting, same reasoning as [`quote_resolver.py`](Bluesky-AppView-Resolvers#quote_resolverpy)'s `APPVIEW_BASE` (`util/bluesky_appview.py`).
 
 ## How this evolves
 
