@@ -4,7 +4,7 @@ How the eligible pool gets turned into an ordered `rank_score` every cycle. See 
 
 ## Base score, eligibility, and the ranking window
 
-`compute_base_score` is pure content-derived multiplication — `positivity(sentiment) × topicality × recency_decay × context_penalty × link_share_penalty` — computed for every fetched post unconditionally in `run_cycle`, not just the ones that end up ranked. `context_penalty` (`context_dependency.py`) and `link_share_penalty` (`link_share.py`) are both sub-`1.0` devalue multipliers a post either earns or doesn't; both are `1.0` for the large majority of posts. Both are computed once in `run_cycle` and persisted on `processed_posts`, then read straight back by `refresh_rankings` — it re-ranks off the stored columns and never revisits `raw_json`.
+`compute_base_score` is pure content-derived multiplication — `positivity(sentiment) × topicality × recency_decay × context_penalty × link_share_penalty × aggregator_penalty` — computed for every fetched post unconditionally in `run_cycle`, not just the ones that end up ranked. `context_penalty` (`context_dependency.py`), `link_share_penalty` (`link_share.py`) and `aggregator_penalty` (`aggregator_demote.py`) are all sub-`1.0` devalue multipliers a post either earns or doesn't; all are `1.0` for the large majority of posts, and they stack. Each is computed once in `run_cycle` and persisted on `processed_posts`, then read straight back by `refresh_rankings` — it re-ranks off the stored columns and never revisits `raw_json`.
 
 `recency_decay` is a standard exponential half-life: `0.5 ** (age_hours / RANKING_HALF_LIFE_HOURS)`. Because `compute_base_score` runs on arbitrarily old posts (backlog/boosted ingestion can surface content genuinely months old), the decayed value can underflow Postgres's `REAL` (float4) column — still a valid nonzero Python float, but too small for `REAL` to store, raising `NumericValueOutOfRange` on write. `MIN_DECAY` (`1e-30`, comfortably above float4's ~1.4e-45 underflow floor) snaps anything below it to exactly `0.0` instead — both safely representable and the semantically correct value for "no recency weight left." This is a correctness-tied implementation constant, not an operator tunable, so it's deliberately not an env var.
 
@@ -17,6 +17,14 @@ A "bare link-share" is a post carrying a link card whose own text adds nothing b
 There is no structural marker to key off — Mastodon's `card.type` is `"link"` for a personal blog, a news story and a YouTube video alike, and Bluesky's `app.bsky.embed.external` is just as undifferentiated. The signal is purely behavioral: a link card is present, and the post's own text — URLs and hashtags stripped, whitespace collapsed, casefolded — is either empty or a verbatim substring of the card title. `LINK_SHARE_MAX_ORIGINAL_CHARS` (default `200`) caps how much of its own text a post can carry and still count as "bare"; above it, never devalue. The substring test is deliberately strict rather than a tuned fuzzy-similarity threshold — requiring the *whole* stripped text inside the title is already precise enough (a genuine one-line take plus a link is not a substring of the headline), and a strict rule has nothing to drift.
 
 `link_share.classify` runs in `run_cycle`'s scoring loop, not the earlier filter loop where `context_dependency` runs — it can only ever devalue, never exclude, so there's nothing for it to do before dedup/bot/topicality.
+
+## Aggregator-instance demotion
+
+Some Mastodon accounts are automated aggregators — Flipboard's federating "magazine" accounts are the clearest case: a curated headline, a single `utm_source=flipboard` link, a `"Posted into <magazine>"` footer, no commentary. The headline language scores well on sentiment and clears the topicality floor, so one such service can take a large share of the ranked feed (`flipboard.com` alone was ~34% of ranked Mastodon content). `link_share.py` mostly misses them — the receiving instance often generates no link card at all, and the footer defeats the substring test even when it does.
+
+`aggregator_demote.py` handles this directly: if a post's Mastodon home instance (via `bot_filter.canonical_account_id`, so a bare local `acct` still resolves to a real host) is on the `aggregator_instances` DB table, `base_score` is multiplied by `AGGREGATOR_DEMOTE_MULTIPLIER` (default `0.3` — harder than the two multipliers above, since an aggregator repost has no original take at all). It's a demote, not an exclude: Flipboard isn't off-mission, and some reshares are worth seeing, so a listed instance's posts stay in the feed, just well down it. The list is a *separate* table from `suppressed_domains` precisely because a `suppressed_domains` entry hard-deletes — see [Content Policy](Content-policy#source-diversity) and [`doc/MODERATION.md`](https://github.com/goodgorithm/goodgorithm/blob/main/doc/MODERATION.md) for how a moderator decides what belongs on it. Bluesky has no per-instance federation, so a Bluesky post is never affected.
+
+Like `link_share.classify`, this runs in `run_cycle`'s scoring loop and can only devalue.
 
 ## MMR, briefly
 
@@ -59,6 +67,7 @@ Textbook greedy MMR recomputes, for every remaining candidate on every round, it
 - **`RANKING_SIMILARITY_AUTHOR_WEIGHT`** (default `10.0`) — how strongly same-author posts count as "similar" for MMR's diversity penalty. Deliberately much larger than `TFIDF_WEIGHT`/`ENTITY_WEIGHT` — see the "MMR, briefly" section above for why. See [Content Policy](Content-Policy)'s source-diversity section for why this exists as a goal, not just a mechanism.
 - **`LINK_SHARE_DEVALUE_MULTIPLIER`** (default `0.4`) — the `base_score` multiplier for a bare link-share (see the section above). Validated `0 < x ≤ 1` at startup.
 - **`LINK_SHARE_MAX_ORIGINAL_CHARS`** (default `200`) — the ceiling on a post's own stripped text length for it to still count as a bare link-share.
+- **`AGGREGATOR_DEMOTE_MULTIPLIER`** (default `0.3`) — the `base_score` multiplier for a post from an `aggregator_instances`-listed Mastodon home instance (see the section above). Validated `0 < x ≤ 1` at startup.
 
 ## How this evolves
 

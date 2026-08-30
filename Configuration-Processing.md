@@ -22,6 +22,7 @@ This service has grown the most variables of the three, so they're grouped by co
 - [Thumbnail resolution](#thumbnail-resolution)
 - [Context dependency](#context-dependency)
 - [Bare link-share devaluation](#bare-link-share-devaluation)
+- [Aggregator-instance demotion](#aggregator-instance-demotion)
 - [Data retention](#data-retention)
 - [Deduplication](#deduplication)
 - [Bot Filter](#bot-filter)
@@ -274,6 +275,14 @@ The `base_score` multiplier applied to a "bare link-share" — a post whose own 
 ### `LINK_SHARE_MAX_ORIGINAL_CHARS` (optional, default `200`)
 
 The ceiling on a post's own stripped text length for it to still count as a bare link-share — above this many characters the post has a take of its own and is never devalued, whatever the substring check says.
+
+## Aggregator-instance demotion
+
+See the [Ranking](Ranking#aggregator-instance-demotion) page for the full reasoning.
+
+### `AGGREGATOR_DEMOTE_MULTIPLIER` (optional, default `0.3`)
+
+The `base_score` multiplier applied to a post whose Mastodon home instance is on the `aggregator_instances` table (Flipboard's federating "magazine" accounts and similar syndicated-headline services). Down-weighted, not excluded. Validated `0 < x ≤ 1` at startup. Deliberately harder than the two multipliers above — an aggregator repost carries no original commentary at all. The instance list itself is moderator-curated in the DB (see [`doc/MODERATION.md`](https://github.com/goodgorithm/goodgorithm/blob/main/doc/MODERATION.md)), not an env var.
 
 ## Data retention
 

@@ -63,6 +63,12 @@ We want the feed to reflect as many different real sources as possible, not just
 
 This is deliberately **not** an anti-spam measure. It doesn't exclude anything, and a prolific account posting real, wholesome content is never treated as a violation. The goal is the opposite of punitive: reducing how many posts from one source clear a given ranking window makes room for other quality sources to surface, the same way MMR's existing topic-diversity mechanism already makes room for a story about something other than the day's biggest headline. See the [Ranking](Ranking) page for the mechanism — a same-author similarity signal, weighted alongside topic and entity similarity in the same MMR pass.
 
+### Content aggregators
+
+Some fediverse accounts are automated aggregators — services that syndicate a stream of curated headline-and-link reposts (Flipboard's federating "magazine" accounts are the clearest example) rather than posting original content. The headline wording tends to score as positive, so without anything accounting for it a single such service can take a large share of the ranked feed — genuine posts from real people getting crowded out by syndicated headlines.
+
+We don't exclude these — an aggregator isn't off-mission, and the occasional reshare is worth seeing — but we do down-weight them in ranking. A short, hand-curated list of aggregator home instances lives in the database; a post whose account is hosted on one has its ranking score cut, so it can still appear but well down the feed. An instance goes on the list only after a measurement pass shows it contributing a large share of ranked volume as automated syndication — not for being merely prolific. This is a separate list from the exclusion blocklists above, on purpose: it demotes, it never deletes. Same rule as the rest of this page — it reads no engagement signals and runs no LLM; the only input is which instance the account is hosted on.
+
 ## How this evolves
 
 This isn't a fixed list. The hashtag and label sets above are meant to be extended as new unambiguous patterns show up, and the spam/bot filter is expected to get more capable over time, not to stay exactly as described here forever. If this document and the actual code ever disagree, trust the code — and tell us, because that means this page is stale.
