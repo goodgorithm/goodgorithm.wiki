@@ -54,9 +54,9 @@ Row counts per chunked multi-row `INSERT`/`UPDATE` statement for the two batched
 
 See the [Processing Infrastructure](Processing-Infrastructure#infraredis_guardpy) page's `infra/redis_guard.py` section for the full mechanics.
 
-### `REDIS_MAX_BYTES` (optional, default `1073741824` = 1GB)
+### `REDIS_MAX_BYTES` (optional, default `3221225472` = 3GB)
 
-The self-hosted instance's own configured `maxmemory` for this environment — an operator-configured fact, not something derivable from code, and can change independently of a deploy. Must be greater than 0 (validated at startup — it's a divisor). Lives in `config.py`, not `redis_guard.py` itself, since it's threaded cross-module from `pipeline.py`'s `enforce_redis_capacity()`.
+The self-hosted instance's own configured `maxmemory` for this environment — an operator-configured fact, not something derivable from code, and can change independently of a deploy. Tracks `goodgorithm-redis`'s `--maxmemory 3gb` start-command flag (same in staging and production), which sits well under that service's 8GB Railway container limit to leave headroom for client buffers and copy-on-write during forks (Railway bills memory on actual usage, so the `maxmemory` value is also the dataset's cost ceiling). Must be greater than 0 (validated at startup — it's a divisor). Lives in `config.py`, not `redis_guard.py` itself, since it's threaded cross-module from `pipeline.py`'s `enforce_redis_capacity()`.
 
 ### `REDIS_SOFT_LIMIT_RATIO` (optional, default `0.70`)
 
