@@ -32,6 +32,10 @@ Read independently by two services checking two different things — `ingestion/
 
 Override for which Bluesky global label value `blueskyLabels.ts` treats as "this account is automated" (routed to `blocked_authors`, not a post deletion).
 
+## `MODERATION_LISTS_REFRESH_SECONDS` (optional, default `60`)
+
+Same env var name `processing/` reads for its own `fetch_moderation_lists()` cache. `ingestion/`'s `db.ts` reads it for a separate, `blocked_authors`-only in-process cache: `bluesky.ts` and `mastodon.ts` skip a blocked author's post before it's ever written to `raw_posts`, and this is how long a blocklist snapshot is reused before the next read re-queries. A moderator's `blocked_authors` edit takes effect at ingestion within one window (it already took effect in `processing/` on the same cadence). The ingestion check fails open — a query error serves the last good snapshot (or an empty set on a cold start) — because `processing/`'s own `blocked_authors` check stays authoritative. See the [Pipeline Internals](Pipeline-Internals) page's hard-exclude section.
+
 ## `DISABLE_LABEL_FILTER` (optional, unset = enabled)
 
 Kill switch for `blueskyLabels.ts`'s connection to Bluesky's moderation-label stream only — set to any value to disable it without touching the primary Jetstream/Mastodon ingestion paths. Useful if that specific connection starts misbehaving in production and needs to be turned off without a full redeploy. Does not affect the hashtag/self-label/spoiler-text hard-excludes in `processing/src/pipeline_stages/content_filter.py`, which run independently.
