@@ -28,7 +28,7 @@ A 128-number signature is much cheaper to compare than a full shingle set, but c
 - Hash each band's values together, and store the post's ID in a Redis set keyed by `{band index}:{band hash}`.
 - Two posts only become *candidates* for a real comparison if they land in the same band-hash bucket for at least one band.
 
-This is what makes `find_candidates` a handful of Redis `SMEMBERS` lookups instead of a scan over every recently-seen post — and why LSH banding is a *candidate filter*, not the final decision.
+This is what makes candidate lookup a handful of Redis `SMEMBERS` calls instead of a scan over every recently-seen post — and why LSH banding is a *candidate filter*, not the final decision.
 
 ### Why `ROWS_PER_BAND` matters more than `DEDUP_NUM_BANDS` alone
 
@@ -50,7 +50,7 @@ LSH banding finds candidates from shingle overlap alone — it has no way to cat
 
 `extract_dedup_url` pulls a normalized source URL out of each post — preferring the platform's own structured embed (Bluesky's `embed.external.uri`, Mastodon's `card.url`) over a raw-text regex match, but falling back to text since Mastodon's `card` is generated asynchronously and is frequently still empty at ingestion time. Query string and fragment are stripped before comparison (tracking params like `utm_source` must not affect matching), and bare-domain URLs (no path) are rejected — a generic homepage link shared by many unrelated posts shouldn't become a dedup signal.
 
-Two posts sharing a normalized URL become *candidates* the same way an LSH band match does (a `dedup:url:{sha1(url)}` Redis set, same shape as `lsh:band:*`) — but the confirmation bar is `DEDUP_URL_JACCARD_THRESHOLD` (0.2 by default), well below `DEDUP_JACCARD_THRESHOLD`, since the matching URL is itself strong corroborating evidence that a lower text-similarity bar is safe to apply. A candidate reachable through *both* an LSH band and a URL match gets the lower threshold. `find_candidates` pipelines the URL lookup together with all the band lookups into the same single Redis round trip, not a separate one — same batching discipline as the band lookups among themselves.
+Two posts sharing a normalized URL become *candidates* the same way an LSH band match does (a `dedup:url:{sha1(url)}` Redis set, same shape as `lsh:band:*`) — but the confirmation bar is `DEDUP_URL_JACCARD_THRESHOLD` (0.2 by default), well below `DEDUP_JACCARD_THRESHOLD`, since the matching URL is itself strong corroborating evidence that a lower text-similarity bar is safe to apply. A candidate reachable through *both* an LSH band and a URL match gets the lower threshold. The URL lookup is pipelined together with the band lookups — see "Redis round trips per cycle" below.
 
 **Why 0.2, and not something else — the empirical basis:** genuinely independent human commentary sharing the same article link (checked against a real news story shared with an opinion take, a different summary, a one-line reaction, and a long human-curated quote-block) topped out at **0.062** Jaccard — essentially zero. Real cross-persona/cross-bot duplicates (checked against two independent live syndication networks, the Flipboard recipe case above and a separate HackerNews-bot network reposting the same GitHub link) ranged from **0.29 to 0.66**. `0.2` sits in the middle of that gap with margin on both sides. One of the HackerNews-bot personas (`ngate`) adds heavy sarcastic editorializing to the same headline+link — its Jaccard against the more templated personas was **0.078**, correctly staying below the gate and in its own cluster, a useful real-world confirmation that the two-tier design doesn't just work on the cases it was tuned against.
 
@@ -75,13 +75,24 @@ Four key patterns, all TTL'd:
 - `mh:{post_id}` — the post's serialized MinHash signature, base64 of the raw `uint32` bytes rather than a comma-separated decimal string (roughly half the size — this is the largest single per-key payload written on every processed post; see the [Configuration](Configuration) page's Redis capacity section).
 - `dedup:cluster:{post_id}` — which cluster this post belongs to.
 
-Every write in `record()` uses `EXPIRE ... NX` (only sets a TTL on a key's first write), not a rolling TTL — the same fixed-window reasoning as [Bot Filter](Bot-Filter)'s self-duplication set: a "hot" band that keeps gaining new members (a widely-copied post or meme) shouldn't have its TTL pushed forward indefinitely.
+Every write in `record_batch()` uses `EXPIRE ... NX` (only sets a TTL on a key's first write), not a rolling TTL — the same fixed-window reasoning as [Bot Filter](Bot-Filter)'s self-duplication set: a "hot" band that keeps gaining new members (a widely-copied post or meme) shouldn't have its TTL pushed forward indefinitely.
 
 `deserialize_minhash` treats any signature that isn't decodable, or isn't exactly `DEDUP_NUM_PERM * 4` bytes, as "no usable signature" rather than raising — the template this project uses for a Redis-stored binary format changing across a deploy (an old-format or wrong-length signature naturally ages out within `DEDUP_BAND_TTL_SECONDS` of the change), so one stale candidate can't crash the whole cycle.
 
+### Redis round trips per cycle
+
+`RedisDedupIndex` is a batch interface: `dedup_posts` touches Redis a small fixed number of times per cycle, not once per post.
+
+1. `find_candidates_batch` — every post's band `SMEMBERS` and URL `SMEMBERS`, pipelined into one round trip.
+2. `get_signatures` — one `GET` pipeline for the whole prior-cycle candidate union.
+3. `get_clusters` — one `GET` pipeline for every prior-cycle post that a Jaccard check confirmed.
+4. `record_batch` — one pipeline writing the whole cycle's band/URL membership, `mh:*` signatures and `dedup:cluster:*` mappings.
+
+Ordering still matters — a post can be a near-duplicate of an *earlier post in the same cycle's batch*, not just of a prior cycle. Between the prefetch (steps 1–2) and the write-back (step 4), `dedup_posts` runs two in-order passes over the batch carrying an in-memory overlay of the band membership, signatures and cluster assignments earlier posts in the batch contributed, checked alongside the prefetched prior-cycle state. A post's cluster is assigned from that combined view.
+
 ### Degrading on a Redis outage
 
-`RedisDedupIndex`'s four methods each catch and degrade rather than propagate: `find_candidates`/`get_signatures`/`get_clusters` return empty on failure (every post looks canonical/unique for the outage's duration — real duplicates flood through unfiltered, a real, visible cost, not a free degrade), and `record()`'s failure means that post is also invisible to future lookups, compounding forward. The alternative — crashing the whole process instead — would mean nothing gets scored at all, including genuinely unique content that would be fine, so this is still the better failure mode, and it's self-resolving once Redis recovers. Each failure calls `infra/degradation.py`'s `record("dedup", ...)`, readable from `processing/`'s status endpoint. See CLAUDE.md's Service resilience section.
+`RedisDedupIndex`'s four methods each catch and degrade rather than propagate: `find_candidates_batch`/`get_signatures`/`get_clusters` return empty on failure (every post looks canonical/unique against prior cycles for the outage's duration — real cross-cycle duplicates flood through unfiltered, a real, visible cost, not a free degrade; posts can still dedup against each other within the same batch via the in-memory overlay), and `record_batch`'s failure means every post in that batch is also invisible to future lookups, compounding forward. The alternative — crashing the whole process instead — would mean nothing gets scored at all, including genuinely unique content that would be fine, so this is still the better failure mode, and it's self-resolving once Redis recovers. Each failure calls `infra/degradation.py`'s `record("dedup", ...)`, readable from `processing/`'s status endpoint. See CLAUDE.md's Service resilience section.
 
 ## How this evolves
 
