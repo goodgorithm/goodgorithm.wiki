@@ -180,13 +180,29 @@ How tightly those accounts' real creation dates must cluster.
 
 ### `NETWORK_DETECTOR_MIN_CLUSTER_POST_COUNT` (optional, default `50`)
 
-Volume floor so a handful of low-activity accounts on a big shared instance never gets flagged.
+Volume floor so a handful of low-activity accounts on a big shared instance never gets flagged. The three above are the Mastodon home-instance path; the three below are the Bluesky funnel-network path (`detect_bluesky_funnel_cluster`).
+
+### `NETWORK_DETECTOR_BLUESKY_FUNNEL_WINDOW_HOURS` (optional, default `24`)
+
+The funnel path's `created_at` lookback window. Effectively capped at 24h by retention, so a larger value has no effect.
+
+### `NETWORK_DETECTOR_BLUESKY_FUNNEL_MIN_ADULT_HASHTAGS` (optional, default `2`)
+
+Per-post adult/funnel hashtag floor (alongside a funnel call-to-action phrase) for a post to count toward the cluster. Deliberately lower than `CONTENT_FILTER_FUNNEL_MIN_ADULT_HASHTAGS` — `run_cycle`'s per-post arm has already deleted the stronger posts by the time this hourly aggregate runs.
+
+### `NETWORK_DETECTOR_BLUESKY_FUNNEL_MIN_DIDS` (optional, default `5`)
+
+Minimum distinct DIDs matching the shape for the `bluesky:funnel-network` row to be written.
 
 ## Content moderation
 
 ### `BLUESKY_ADULT_LABEL_VALUES` (optional, default `porn,sexual,graphic-media,nudity`)
 
 `content_filter.py`'s own copy of the env var documented in full under [Configuration: ingestion](Configuration-Ingestion) — same name, independently read here for the self-applied-label check (not the moderation-stream check `ingestion/` does). Set it in both services to keep them in sync; Railway won't do that automatically.
+
+### `CONTENT_FILTER_FUNNEL_MIN_ADULT_HASHTAGS` (optional, default `5`)
+
+How many adult/funnel hashtags a Bluesky post must carry alongside a funnel call-to-action phrase ("…in my bio", "one tap away", …) for `content_filter.has_bluesky_funnel_shape` to hard-exclude it. Validated zero-false-positive at 4–6 against a 24h production sample. See the [Content Filtering](Content-Filtering#has_bluesky_funnel_shape) page.
 
 ## Bluesky AppView calls
 

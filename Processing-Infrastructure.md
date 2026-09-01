@@ -108,13 +108,19 @@ No tunable constants live in this module — R2 credentials (`R2_ACCOUNT_ID` etc
 
 ## `infra/network_detector.py`
 
-Coordinated-bot-network detection: surfaces candidate clusters for a moderator to review, never auto-blocks anything — same human-decided precedent as the `blocked_authors` moderation blocklist. Called on a much slower cadence than a normal cycle (`NETWORK_DETECTION_INTERVAL_SECONDS`, see [Configuration: processing](Configuration-Processing)), since `db.fetch_cluster_candidates` is a full-table aggregate, structurally heavier than any per-post check.
+Coordinated-bot-network detection: surfaces candidate clusters for a moderator to review, never auto-blocks anything — same human-decided precedent as the `blocked_authors` moderation blocklist. Called on a much slower cadence than a normal cycle (`NETWORK_DETECTION_INTERVAL_SECONDS`, see [Configuration: processing](Configuration-Processing)), since both its aggregates are full-table, structurally heavier than any per-post check. Two paths, both writing to `flagged_author_clusters` through the same `record_clusters`/`upsert_flagged_clusters`: the Mastodon home-instance path (`detect_clusters`), and the Bluesky funnel-network path (`detect_bluesky_funnel_cluster`).
 
 ### Why account-creation-date clustering, not just "many accounts, one domain"
 
 The obvious-looking signal — many accounts sharing a Mastodon home domain — doesn't work on its own: large legitimate instances and bridge domains (a single popular instance, or Bridgy Fed's bridge domain used by thousands of individually-bridged real Bluesky users) can each have several thousand distinct posting accounts on one domain, which would trip any bare "N+ accounts, one domain" rule on completely ordinary traffic. The actual distinguishing signal this module uses instead: many same-domain accounts whose *real* Mastodon account-creation dates cluster tightly — a sudden batch of new accounts, not "when we first saw a post from them" (which is retention-windowed and would look artificially clustered for every account regardless of true age; see [`infra/db.py`](#infradbpy)'s `mastodon_account_created_at` promoted-column note).
 
 `detect_clusters`/`record_clusters` surface this kind of pattern automatically rather than relying on a moderator noticing one suspicious post and manually investigating to find the rest. The detection thresholds below aren't calibrated against a confirmed real case — treat them as starting points (see Parameters below).
+
+### The Bluesky funnel-network path
+
+Bluesky has no home instance to cluster on and no account-creation timestamp, so `detect_bluesky_funnel_cluster`'s unit is "every DID that posted the coordinated funnel shape in the window" — a funnel call-to-action phrase plus an adult/funnel hashtag bag, the same `util/bluesky_funnel.py` vocabulary `content_filter.has_bluesky_funnel_shape` uses (see the [Content Filtering](Content-Filtering) page). It writes **one** row to `flagged_author_clusters` under the synthetic key `home_domain = 'bluesky:funnel-network'` — that table keys on `home_domain TEXT NOT NULL UNIQUE`, and there is exactly one known network; a second distinct one would take a second synthetic key. `earliest_/latest_account_created_at` carry the matched posts' `created_at` range for this row-type (those columns are `NOT NULL`). `record_clusters`/`upsert_flagged_clusters` are shared with the Mastodon path, so a moderator's `dismissed_at` survives a refresh — but with one row for the whole signal, setting it silences all Bluesky funnel detection, so the intended action is bulk-blocking the DIDs (see `doc/MODERATION.md`).
+
+Its adult-hashtag threshold is deliberately looser than `content_filter`'s per-post hard exclude: by the time this hourly aggregate runs, `run_cycle` has already deleted the flagrant posts from `raw_posts`, so this bar re-identifies the same accounts through their weaker, still-present posts (a CTA phrase plus a couple of adult tags).
 
 ### Parameters
 
@@ -123,6 +129,9 @@ The obvious-looking signal — many accounts sharing a Mastodon home domain — 
 - **`NETWORK_DETECTOR_MIN_CLUSTER_ACCOUNTS`** (default `5`) — minimum distinct accounts on one home domain to be a candidate cluster.
 - **`NETWORK_DETECTOR_MAX_ACCOUNT_CREATION_SPAN_DAYS`** (default `14`) — how tightly those accounts' creation dates must cluster.
 - **`NETWORK_DETECTOR_MIN_CLUSTER_POST_COUNT`** (default `50`) — volume floor, so a handful of low-activity accounts on a big shared instance never gets flagged.
+- **`NETWORK_DETECTOR_BLUESKY_FUNNEL_WINDOW_HOURS`** (default `24`) — the funnel path's `created_at` lookback; effectively capped at 24h by retention.
+- **`NETWORK_DETECTOR_BLUESKY_FUNNEL_MIN_ADULT_HASHTAGS`** (default `2`) — per-post adult-tag floor for the funnel path; lower than `CONTENT_FILTER_FUNNEL_MIN_ADULT_HASHTAGS` on purpose (see above).
+- **`NETWORK_DETECTOR_BLUESKY_FUNNEL_MIN_DIDS`** (default `5`) — minimum distinct DIDs for the funnel cluster row to be written.
 
 ## `infra/redis_client.py`
 

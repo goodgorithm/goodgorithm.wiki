@@ -1,13 +1,13 @@
 # Content filtering
 
-The hard-exclude checks a post runs before it ever gets a `processed_posts` row — `content_filter.py`'s six self-tag/domain/media checks, and `language_filter.py`'s confidently-non-English detection. This page covers the *mechanism*; the policy behind what gets excluded and why lives on the [Content Policy](Content-Policy) page and in `CLAUDE.md`. Implementation lives in `processing/src/pipeline_stages/content_filter.py` and `language_filter.py`.
+The hard-exclude checks a post runs before it ever gets a `processed_posts` row — `content_filter.py`'s seven self-tag/domain/media/network-shape checks, and `language_filter.py`'s confidently-non-English detection. This page covers the *mechanism*; the policy behind what gets excluded and why lives on the [Content Policy](Content-Policy) page and in `CLAUDE.md`. Implementation lives in `processing/src/pipeline_stages/content_filter.py` and `language_filter.py`.
 
-- [`content_filter.py`](#content_filterpy) — `suppressed_terms`/`ADULT_LABEL_VALUES`, hashtag vs. spoiler-text, self-labels, the `blueskyLabels.ts` race, `suppressed_domains`, sensitive-media, home-instance.
+- [`content_filter.py`](#content_filterpy) — `suppressed_terms`/`ADULT_LABEL_VALUES`, hashtag vs. spoiler-text, self-labels, the `blueskyLabels.ts` race, `suppressed_domains`, sensitive-media, home-instance, the Bluesky funnel-network shape.
 - [`language_filter.py`](#language_filterpy) — fastText `lid.176`, the load-once shape, the `bluesky_tag_needs_recheck` gate.
 
 ## `content_filter.py`
 
-Six independent hard-exclude checks, combined by `is_content_excluded` — cheapest first, so the more expensive regex-per-term check runs before the domain check (which needs a URL-extraction pass), and only when nothing earlier has already excluded the post. See the [Content Policy](Content-Policy) page for the policy behind what gets excluded and why; this section only covers the mechanism.
+Seven independent hard-exclude checks, combined by `is_content_excluded` — cheapest first, so the more expensive regex-per-term check runs before the domain check (which needs a URL-extraction pass), and only when nothing earlier has already excluded the post. See the [Content Policy](Content-Policy) page for the policy behind what gets excluded and why; this section only covers the mechanism.
 
 ### `suppressed_terms` vs `ADULT_LABEL_VALUES`
 
@@ -15,6 +15,7 @@ Two different exclusion vocabularies, deliberately not unified into one:
 
 - **`suppressed_terms`** — a moderator-curated Postgres table, loaded via `db.fetch_moderation_lists()`'s cache (`db.fetch_suppressed_terms()` underneath — see [Configuration: processing](Configuration-Processing)), not a module constant. A moderator can add or remove a term without a code change or redeploy. Checked against post-body hashtags (`has_excluded_hashtag`) and Mastodon's `spoiler_text` field (`has_excluded_spoiler_text`).
 - **`ADULT_LABEL_VALUES`** — Bluesky's own global label vocabulary (`com.atproto.label.defs`), not something a moderator curates. Sourced from `config.BLUESKY_ADULT_LABEL_VALUES` — the same env var name `ingestion/`'s `blueskyLabels.ts` reads, own copy, not automatically kept in sync (Railway doesn't share env vars across services). See the [Bluesky Protocol](Bluesky-Protocol) page's Moderation labels section and the [Configuration: processing](Configuration-Processing) page's `BLUESKY_ADULT_LABEL_VALUES` entry.
+- **`util/bluesky_funnel.ADULT_FUNNEL_HASHTAGS`** — a third, code-level vocabulary used only by `has_bluesky_funnel_shape` (below). Deliberately broader than anything `suppressed_terms` may carry — it includes ambiguous subculture tags legit accounts also use — because it is only ever counted in conjunction with a funnel call-to-action phrase, which neutralises the per-tag ambiguity. Tuning it is a reviewed-against-data code change, not a moderator edit.
 
 ### Hashtag vs. spoiler-text matching
 
@@ -56,6 +57,14 @@ Returns `False` for Bluesky rows without any special-casing — Bluesky's `raw_j
 The sixth check, closing a gap `has_excluded_sensitive_media` can't reach on its own: a post that's a plain native image with no `spoiler_text` field populated one way or the other simply won't have anything for the media/spoiler-text check to key off *per post* if its author's home instance is itself the actual signal. Reads Mastodon's `account.acct` field — `"user@host"` for a remote account federated into one of our polled instances' public timelines, bare `"user"` for a local one — and checks the `@host` suffix against `suppressed_domains`, the exact same table `has_excluded_domain` already reads. Deliberately not a separate table: both checks are "does this domain match a moderator's entry," just applied to two different things (a link inside the post vs. the poster's own server), so the matching logic (`_matches_suppressed_domain`, factored out of `has_excluded_domain`'s original inline check) is shared and the moderator only maintains one list.
 
 Seeded with `mastodon-sex.com` and `fedinsfw.app` — two fully dedicated adult-content instances found via the sensitive-media sample above (~15% of all sensitive-flagged volume between them), each confirmed by checking every distinct account posting from it. Domains are only added here after this kind of verification, not on suspicion alone — same discipline as `suppressed_domains`' seeded `amazon.com`/`amzn.to`/`etsy.com` entries. Returns `False` for Bluesky (no per-instance federation concept, no `account` key in that raw shape) and for a Mastodon post from a *local* account on one of our own 8 polled instances (bare `acct`, no `@host` to check).
+
+### `has_bluesky_funnel_shape`
+
+The seventh check, and Bluesky-only (`source` guard, so it costs the Mastodon majority nothing). Targets a coordinated OnlyFans/"funnel" network — dozens of accounts posting an image, a short coy caption with an "…in my bio" / "one tap away" call to action, and a bag of rotating hashtags. Its per-post shape (hashtag count, caption length) is indistinguishable from a legitimate art or photography tag-dump, so scoring can't catch it, and its per-account volume is too low for the bot filter.
+
+The signal is the **conjunction**: a funnel call-to-action phrase in the caption (hashtags stripped first, so a glued `#linkinbio` tag never counts) **and** at least `CONTENT_FILTER_FUNNEL_MIN_ADULT_HASHTAGS` (default 5) distinct hashtags drawn from an adult/funnel vocabulary. Neither half is safe alone — the CTA phrase is heavily used by musicians, comic creators, artists and support services, and the individual hashtags (`curvy`, `bikini`, `gothgirl`, `cosplaygirl`, `gymgirl`, …) are ordinary goth / cosplay / fitness vocabulary — but the conjunction had zero false positives across a 24h production sample, the same "confirm high-precision, then hard-exclude" bar as `has_excluded_sensitive_media`.
+
+The phrase pattern and base vocabulary live in `util/bluesky_funnel.py`, one copy shared with `infra/network_detector.py`'s account-level cluster flag (see the [Processing Infrastructure](Processing-Infrastructure) page) so the two can't drift; the live `suppressed_terms` set is unioned onto the base vocabulary at check time, so a moderator topping it up per `doc/MODERATION.md` strengthens this check too, and `is_content_excluded` needs no new argument.
 
 ## `language_filter.py`
 
