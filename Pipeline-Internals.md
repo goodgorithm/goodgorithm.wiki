@@ -65,14 +65,15 @@ Pulls up to `batch_size` unprocessed posts from `raw_posts`, newest-created-firs
 
 #### 2. Hard-exclude checks, in order
 
-Four checks run per post, chained as `elif` branches so a post stops at its first match. The order is cheapest/most-likely-to-match first:
+Three checks run per post, chained as `elif` branches so a post stops at its first match. The order is cheapest/most-likely-to-match first:
 
-1. **Moderation blocklist** — an O(1) set lookup against `blocked_authors`, loaded via `db.fetch_moderation_lists()`'s cache (see [Configuration: processing](Configuration-Processing)). `ingestion/` also skips a `blocked_authors` match before it ever writes the `raw_posts` row (`db.ts`'s own `getBlockedAuthors` cache, same `MODERATION_LISTS_REFRESH_SECONDS` window; fails open), so a still-active blocked author's ongoing stream never re-enters the table each cycle. This check stays here as the backstop — for `ingestion/`'s fail-open case, and for a post ingested moments before its author was blocked.
-2. **Content filter** — hashtag/self-label/spoiler-text matching (see the [Content Filtering](Content-Filtering) page for the mechanism, [Content Policy](Content-Policy) for the policy).
-3. **Language filter** — the expensive part (fastText inference) only runs if a cheap boolean gate already passed: `post.lang is None`, `post.source == "mastodon"`, or (for a tagged Bluesky post) `language_filter.bluesky_tag_needs_recheck(post.lang, post.text)` — a pure string check that's true when the primary `langs` value isn't English or the body is predominantly non-Latin script. See [Content Policy](Content-Policy) for why a Latin-script Bluesky post under an `en` tag is still exempt.
-4. **Context-dependency** — the one platform-differentiated check: a reply or a Mastodon quote-inline post either gets excluded outright or kept with a devalue multiplier. Classified once here, not re-derived later, so an "exclude" verdict skips the rest of this loop immediately and a "devalue" verdict's multiplier can flow straight into `RankablePost` further down without re-parsing `raw_json`.
+1. **Content filter** — hashtag/self-label/spoiler-text matching (see the [Content Filtering](Content-Filtering) page for the mechanism, [Content Policy](Content-Policy) for the policy).
+2. **Language filter** — the expensive part (fastText inference) only runs if a cheap boolean gate already passed: `post.lang is None`, `post.source == "mastodon"`, or (for a tagged Bluesky post) `language_filter.bluesky_tag_needs_recheck(post.lang, post.text)` — a pure string check that's true when the primary `langs` value isn't English or the body is predominantly non-Latin script. See [Content Policy](Content-Policy) for why a Latin-script Bluesky post under an `en` tag is still exempt.
+3. **Context-dependency** — the one platform-differentiated check: a reply or a Mastodon quote-inline post either gets excluded outright or kept with a devalue multiplier. Classified once here, not re-derived later, so an "exclude" verdict skips the rest of this loop immediately and a "devalue" verdict's multiplier can flow straight into `RankablePost` further down without re-parsing `raw_json`.
 
 A post excluded by any of these never gets a `processed_posts` row at all — no dedup/bot-filter/topicality compute is spent on content that's about to be deleted anyway.
+
+`blocked_authors` is not one of these per-post checks. A blocked author's posts are kept out of `raw_posts` at ingestion time (`ingestion/` skips a `db.ts` `getBlockedAuthors` match before insert, on a `MODERATION_LISTS_REFRESH_SECONDS` cache; fails open), and anything already ingested when a block lands is removed by `purge_blocked_authors()` below.
 
 #### 3. Score the survivors
 
@@ -102,7 +103,7 @@ Thin wrapper around `redis_guard.enforce()` (see the [Processing Infrastructure]
 
 ### `purge_blocked_authors()`
 
-The retroactive half of the moderation blocklist. `run_cycle`'s and `ingestion/`'s per-post checks only stop *future* posts from a newly-blocklisted author; this deletes anything of theirs already sitting in `raw_posts` (`processed_posts` cascades), so a block takes effect on already-ingested posts within its own throttle window (`PURGE_BLOCKED_AUTHORS_INTERVAL_SECONDS`, default 60s, see [Configuration: processing](Configuration-Processing)) rather than waiting for retention to age them out. Throttled despite being a cheap, well-indexed DB join (`raw_posts_source_author_idx`) — blocklist entries are rare, and under a real backlog `run_cycle` itself can loop every few seconds, so running this unconditionally on every iteration was pure waste for an event this infrequent.
+The retroactive half of the moderation blocklist. `ingestion/`'s pre-insert check only stops *future* posts from a newly-blocklisted author; this deletes anything of theirs already sitting in `raw_posts` (`processed_posts` cascades), so a block takes effect on already-ingested posts within its own throttle window (`PURGE_BLOCKED_AUTHORS_INTERVAL_SECONDS`, default 60s, see [Configuration: processing](Configuration-Processing)) rather than waiting for retention to age them out. Throttled despite being a cheap, well-indexed DB join (`raw_posts_source_author_idx`) — blocklist entries are rare, and under a real backlog `run_cycle` itself can loop every few seconds, so running this unconditionally on every iteration is pure waste for an event this infrequent.
 
 ### `recheck_moderation()`
 

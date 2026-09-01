@@ -148,11 +148,11 @@ See [Pipeline Internals](Pipeline-Internals#purge_blocked_authors)' `purge_block
 
 ### `PURGE_BLOCKED_AUTHORS_INTERVAL_SECONDS` (optional, default `60`)
 
-How often `purge_blocked_authors()` re-runs its DB-only sweep for already-ingested posts from a blocked author. Throttled for a different reason than `MODERATION_RECHECK_INTERVAL_SECONDS` above — this is a cheap, well-indexed DB join, not an external API call, but blocklist entries are rare, and `run_cycle()`'s own per-post check already blocks all *future* posts from a newly-blocked author instantly, so running this on every loop iteration (every few seconds under a real backlog) bought nothing.
+How often `purge_blocked_authors()` re-runs its DB-only sweep for already-ingested posts from a blocked author. Throttled for a different reason than `MODERATION_RECHECK_INTERVAL_SECONDS` above — this is a cheap, well-indexed DB join, not an external API call, but blocklist entries are rare, and a newly-blocked author's *future* posts are already kept out of `raw_posts` by `ingestion/`'s own pre-insert check (bounded by its `MODERATION_LISTS_REFRESH_SECONDS` cache), so running this on every loop iteration (every few seconds under a real backlog) buys nothing.
 
 ### `MODERATION_LISTS_REFRESH_SECONDS` (optional, default `60`)
 
-How long `db.fetch_moderation_lists()`'s combined cache of `blocked_authors`/`suppressed_terms`/`suppressed_domains` stays valid before the next `run_cycle()` call re-queries all three tables. A moderator's edit still takes effect without a code change or restart, just within one cache window rather than the very next cycle.
+How long `db.fetch_moderation_lists()`'s combined cache of `suppressed_terms`/`suppressed_domains`/`aggregator_instances` stays valid before the next `run_cycle()` call re-queries all three tables. Also read by `ingestion/`'s own separate `blocked_authors` cache. A moderator's edit still takes effect without a code change or restart, just within one cache window rather than the very next cycle.
 
 ## Author resolution
 
