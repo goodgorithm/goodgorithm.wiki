@@ -19,7 +19,7 @@ A deeper, implementation-level companion for `web/`, mirroring [Pipeline Interna
 
 ### `feedCursor.ts` — anti-repeat cursor persistence
 
-`localStorage`-backed, keyed per-category (`goodgorithm:feedCursor:{category}`), with an `EXPIRY_MS` window (3h) — real inflow is a few thousand posts/hour, so a resumed cursor goes stale fast, and past this window fresh top-of-feed content beats tunneling the user back into old content. Every read/write is wrapped in a try/catch that fails soft (private-mode/quota `localStorage` failures just mean resuming is best-effort, never a crash). This is purely a "don't lose your place" convenience with no re-engagement mechanic attached — checked against CLAUDE.md's third constraint (no attention-optimization) when it was built.
+`localStorage`-backed, keyed per-category (`goodgorithm:feedCursor:{category}`), with an `EXPIRY_MS` window (3h) — real inflow is a few thousand posts/hour, so a resumed cursor goes stale fast, and past this window fresh top-of-feed content beats tunneling the user back into old content. Every read/write is wrapped in a try/catch that fails soft (private-mode/quota `localStorage` failures just mean resuming is best-effort, never a crash). This is purely a "don't lose your place" convenience with no re-engagement mechanic attached (consistent with CLAUDE.md's third constraint, no attention-optimization).
 
 ### `linkify.tsx` / `markdown.tsx` — hand-rolled text rendering, deliberately not libraries
 
@@ -38,7 +38,7 @@ Two different scaling strategies for two different kinds of number:
 
 `web/` has no routing library (one extra static page doesn't justify pulling one in). `useLocation` covers exactly what's needed: track `window.location.pathname`, push on navigate, stay in sync with browser back/forward via `popstate`. `useCategoryParam` mirrors that same `pushState`/`popstate` shape for the `?category=` query param specifically, kept as a separate hook since the category param only ever applies to the feed route, not the content pages.
 
-`DEFAULT_CATEGORY` (`arts_culture`) is also what an absent or unrecognized/stale `?category=` value falls back to — including the old `"all"`/Full-feed URL value from before every category had enough volume to stand alone (see CLAUDE.md's Category filtering section for that history, and why `arts_culture` specifically replaced the original `kindness_community` default, which doesn't exist in the trained-classifier taxonomy). A dedicated mount-only effect makes that fallback explicit in the address bar (`replaceState`, not `pushState` — mutates the current history entry rather than adding a new one, so there's no bare-or-garbage entry left for back/forward to return to) rather than leaving an absent `?category=` resolving silently underneath a URL that doesn't reflect what's actually showing.
+An absent or unrecognized `?category=` value (including `all` or `kindness_community`) falls back to `DEFAULT_CATEGORY` (`arts_culture`). A dedicated mount-only effect makes that fallback explicit in the address bar (`replaceState`, not `pushState` — mutates the current history entry rather than adding a new one, so there's no bare-or-garbage entry left for back/forward to return to) rather than leaving an absent `?category=` resolving silently underneath a URL that doesn't reflect what's actually showing.
 
 ### `useNativeStatusBar.ts`
 

@@ -27,7 +27,7 @@ Resolves a Bluesky quote-post's own text/author for display. See CLAUDE.md's Pos
 - **`APPVIEW_REQUEST_TIMEOUT_SECONDS`** (default `10`) — per-batch HTTP request timeout. See [Configuration: processing](Configuration-Processing).
 - **`APPVIEW_BASE`** / **`GET_POSTS_MAX_URIS`** — deliberately *not* env-configurable. `APPVIEW_BASE` is Bluesky's own canonical public AppView URL, not an operator-tunable setting (same treatment as `ingestion/`'s Jetstream URL); `GET_POSTS_MAX_URIS` is a fact about Bluesky's API, not a value this project chooses.
 
-All three constants above live in `util/bluesky_appview.py`, not this module — promoted there once `moderation_recheck.py` and `author_resolver.py` needed the same facts (same reasoning `util/url_extract.py` was promoted for `dedup.py`/`content_filter.py`), rather than importing from whichever module happened to define them first.
+All three constants live in `util/bluesky_appview.py`, shared by all three modules (same pattern as `util/url_extract.py` for `dedup.py`/`content_filter.py`).
 
 ## `moderation_recheck.py`
 
@@ -57,7 +57,7 @@ This is also why `resolve_authors()` must run *after* `refresh_rankings()` in `m
 
 `bluesky_author`/`author_resolved_at` (migration `0016`, additive/nullable) hold the result — `bluesky_author` stays `NULL` for Mastodon rows (which read display name/avatar straight from `raw_json` instead, no resolution needed) and for not-yet-swept or genuinely unresolvable Bluesky rows. `infra.db.mark_authors_resolved` can't reuse `mark_moderation_checked`'s shape (one shared `NOW()` written to many ids) since each row here carries its own distinct JSONB value — it's its own chunked multi-row `UPDATE ... FROM (VALUES ...)`, the same pattern `update_rank_scores` already uses.
 
-No `api/src/types.ts` change was needed — the wire shape (`FeedPostAuthor { display_name, avatar_url }`) is already source-agnostic. `api/src/db.ts`'s `fetchFeed` SQL just adds `p.bluesky_author->>'displayName'`/`->>'avatarUrl'` alongside the existing Mastodon columns, and `api/src/author.ts`'s `buildAuthor()` coalesces `mastodon_display_name ?? bluesky_author_display_name` (same for avatar) — exactly one side is ever non-null per row, by source. No `web/` changes needed either: `PostCard.tsx` already renders the name span only when truthy, so it works the moment the API returns non-null values.
+The wire shape (`FeedPostAuthor { display_name, avatar_url }`) is source-agnostic. `api/src/db.ts`'s `fetchFeedQuery` SQL selects `p.bluesky_author->>'displayName'` / `->>'avatarUrl'` (as `bluesky_author_display_name` / `bluesky_author_avatar_url`) alongside the Mastodon columns, and `api/src/author.ts`'s `buildAuthor()` coalesces `mastodon_display_name ?? bluesky_author_display_name` (same for avatar) — exactly one side is non-null per row, by source. `web/`'s `PostCard.tsx` renders the name span only when `post.author.display_name` is truthy.
 
 ### Parameters
 

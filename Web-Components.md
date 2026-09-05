@@ -12,7 +12,7 @@ The `components/` tree under `web/src/` — the actual structure and reasoning b
 
 Infinite scroll via `IntersectionObserver` on a sentinel `div`, firing `fetchNextPage` when it enters view.
 
-Posts are deduped by `id` client-side, keeping the first (earlier-page) occurrence — `api/`'s `rank_score`-keyset pagination isn't fully airtight against the live background re-ranking that runs concurrently with pagination: a post can shift to a lower `rank_score` between page fetches and satisfy the cursor comparison again. This doesn't fix the server occasionally serving the same post twice, just stops it from ever rendering twice in one continuous scroll — the fuller fix (pinning a consistent ranking snapshot for the duration of a scroll session) is tracked separately, not attempted here.
+Posts are deduped by `id` client-side, keeping the first (earlier-page) occurrence — `api/`'s `rank_score`-keyset pagination isn't fully airtight against the live background re-ranking that runs concurrently with pagination: a post can shift to a lower `rank_score` between page fetches and satisfy the cursor comparison again. This doesn't fix the server occasionally serving the same post twice, just stops it from ever rendering twice in one continuous scroll — a fuller fix (pinning a consistent ranking snapshot for the duration of a scroll session) is out of scope here.
 
 `relativeFractions` (see [`scoreScale.ts`](Web-Internals#lib)) is computed per-page and merged into one map, not recomputed over the whole growing post list — the same "already-rendered bars must never shift" reasoning as `scoreScale.ts` itself.
 
@@ -46,7 +46,7 @@ Small, purely presentational — a tag list, a source label lookup, and a `forma
 
 ### `PostAttachments.tsx`
 
-Dispatches `post.attachments` by `kind` into the matching renderer. `VideoPlayer` (and transitively `hls.js`) is `React.lazy`-loaded — most posts carry no video, and even video-bearing ones on Safari don't need `hls.js` at all (see `VideoPlayer.tsx` below) — this cut the main JS bundle roughly in half (see CLAUDE.md's Performance & staging cost section for the exact before/after numbers).
+Dispatches `post.attachments` by `kind` into the matching renderer. `VideoPlayer` (and transitively `hls.js`) is `React.lazy`-loaded — most posts carry no video, and even video-bearing ones on Safari don't need `hls.js` at all (see `VideoPlayer.tsx` below) — keeping `hls.js` out of the main bundle.
 
 A `priority` boolean threads through from `Feed.tsx` (`index === 0` — the top card) via `PostCard` to here, and on to `ImageGrid` / `LinkCard`. Its job is a Core Web Vitals LCP one: the top card's image is almost always the LCP element, so it should load eagerly at high priority rather than be lazy-deferred. `PostAttachments` makes sure only **one** `<img>` per card is ever boosted — it forwards `priority` to `ImageGrid`, but to `LinkCard` only when the post has no image grid ahead of it.
 
@@ -64,7 +64,7 @@ Mastodon's `playlistUrl` is already a plain MP4 — native `<video src>` plays i
 
 ### `QuoteLink.tsx`
 
-Three-state rendering matching `api/`'s `QuoteContent` shape exactly: `null` (Mastodon posts, or any row scored before quote resolution shipped — falls back to a plain "Quotes a post ↗" link), `unavailable` (deleted/blocked/detached or filtered — deliberately *not* a link either way, consistent with the content filter's precision-over-recall stance), or `available` (a real mini-card with author/text).
+Three-state rendering matching `api/`'s `QuoteContent` shape exactly: `null` (Mastodon posts, or any row without resolved quote content — falls back to a plain "Quotes a post ↗" link), `unavailable` (deleted/blocked/detached or filtered — deliberately *not* a link either way, consistent with the content filter's precision-over-recall stance), or `available` (a real mini-card with author/text).
 
 ### `SensitiveMedia.tsx`
 
@@ -82,7 +82,7 @@ Pure viewport scroll (`window.scrollTo`), nothing else — deliberately distinct
 
 ### `ContentPage.tsx`
 
-Generic wrapper for static content pages — takes markdown source directly rather than importing a specific content file, so it stays reusable instead of getting copy-pasted per page. Currently only the in-app FAQ uses it (Mission/Algorithm/Content Policy moved to the GitHub Wiki — see CLAUDE.md's Docs section).
+Generic wrapper for static content pages — takes markdown source directly rather than importing a specific content file, so it stays reusable instead of getting copy-pasted per page. Currently only the in-app FAQ uses it.
 
 ### `UpdatePrompt.tsx`
 

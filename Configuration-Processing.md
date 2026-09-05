@@ -144,7 +144,7 @@ How often `recheck_moderation()` runs, throttled independently of the main proce
 
 ## Moderation blocklist and suppression lists
 
-See [Pipeline Internals](Pipeline-Internals#purge_blocked_authors)' `purge_blocked_authors()` section and the [Processing Infrastructure](Processing-Infrastructure#infradbpy) page's `fetch_moderation_lists()` note (issue #88) for the mechanics.
+See [Pipeline Internals](Pipeline-Internals#purge_blocked_authors)' `purge_blocked_authors()` section and the [Processing Infrastructure](Processing-Infrastructure#infradbpy) page's `fetch_moderation_lists()` note for the mechanics.
 
 ### `PURGE_BLOCKED_AUTHORS_INTERVAL_SECONDS` (optional, default `60`)
 
@@ -168,7 +168,7 @@ How often `resolve_authors()` runs, throttled independently of the main processi
 
 ## Coordinated network detection
 
-See the [Processing Infrastructure](Processing-Infrastructure#infranetwork_detectorpy) page's `infra/network_detector.py` section for why this signal (account-creation-date clustering) was chosen over the more obvious "many accounts, one domain" one. **Starting points, not empirically tuned** — treat any non-default value as unvalidated.
+See the [Processing Infrastructure](Processing-Infrastructure#infranetwork_detectorpy) page's `infra/network_detector.py` section for why this signal (account-creation-date clustering) is used instead of the more obvious "many accounts, one domain" one. **Starting points, not empirically tuned** — treat any non-default value as unvalidated.
 
 ### `NETWORK_DETECTOR_MIN_CLUSTER_ACCOUNTS` (optional, default `5`)
 

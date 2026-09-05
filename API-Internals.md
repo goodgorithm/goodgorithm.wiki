@@ -30,7 +30,7 @@ Both `parseBlueskyExternal` (Bluesky link cards) and `parseMastodonCard` (Mastod
 
 ### Quote posts and `recordWithMedia`'s nesting
 
-`parseBlueskyQuote` only builds a quote attachment when the referenced AT-URI's collection is `app.bsky.feed.post` — a generic Bluesky record reference can just as easily point at a list, starter pack, or feed generator, none of which are a "quote" in this product's sense. `app.bsky.embed.recordWithMedia` (a quote with attached media) nests the actual quote record one level deeper than a plain `app.bsky.embed.record` does — `embed.record.record`, not `embed.record` — the same nesting fact `processing/`'s `quote_resolver.py` extracts on the Python side (see the [Bluesky AppView Resolvers](Bluesky-AppView-Resolvers#quote_resolverpy) page); both sides learned this from the same real row, and both must keep agreeing on it since there's no shared type across that language boundary.
+`parseBlueskyQuote` only builds a quote attachment when the referenced AT-URI's collection is `app.bsky.feed.post` — a generic Bluesky record reference can just as easily point at a list, starter pack, or feed generator, none of which are a "quote" in this product's sense. `app.bsky.embed.recordWithMedia` (a quote with attached media) nests the actual quote record one level deeper than a plain `app.bsky.embed.record` does — `embed.record.record`, not `embed.record` — the same nesting fact `processing/`'s `quote_resolver.py` extracts on the Python side (see the [Bluesky AppView Resolvers](Bluesky-AppView-Resolvers#quote_resolverpy) page); both sides encode this nesting fact and must keep agreeing on it since there's no shared type across that language boundary.
 
 ### `isSensitive`: two independent signals, computed defensively
 
@@ -121,7 +121,7 @@ There are no accounts, so a client's IP is the only thing this service can key s
 
 ### `/v1/feed` only, no unversioned fallback
 
-`feedRoute` is registered once, only under `{ prefix: "/v1" }` — no unprefixed route alongside it. `feed.test.ts` asserts the unversioned path 404s, as a regression check against one quietly coming back.
+`feedRoute` is registered once, only under `{ prefix: "/v1" }` — no unprefixed route alongside it. `feed.test.ts` asserts the unversioned path 404s, locking in that there is no unversioned route.
 
 ### Parameters
 
