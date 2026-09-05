@@ -76,7 +76,7 @@ Every time a version is promoted to production, its weights are also mirrored to
 
 ## Data retention
 
-For now, both Postgres and Redis only keep the last 24 hours of posts and pipeline state — an alpha-stage decision to limit storage growth. This window is expected to grow post-alpha.
+Both Postgres and Redis retain the last 24 hours of posts and pipeline state — an alpha-stage cap to limit storage growth, not a correctness requirement.
 
 ## What's deliberately excluded
 

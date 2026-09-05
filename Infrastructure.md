@@ -34,7 +34,7 @@ A self-hosted Valkey instance, running as its own Railway service on the same pr
 
 ### Object storage — Cloudflare R2
 
-Stores model checkpoints, training datasets, and — in the interest of transparency — periodic public samples of what the pipeline ingested and selected. R2 was chosen specifically because it charges no egress fees: since we intend to publish training data and model weights publicly, letting people download them shouldn't cost us anything extra.
+Stores model checkpoints, training datasets, and — in the interest of transparency — periodic public samples of what the pipeline ingested and selected. R2 is used specifically because it charges no egress fees: since training data and model weights are published publicly, letting people download them shouldn't cost anything extra.
 
 ### Backend hosting — Railway
 
@@ -42,7 +42,7 @@ Runs the always-on ingestion, processing, and API services, each independently d
 
 ### Static hosting — Cloudflare Workers (static assets)
 
-Serves the PWA frontend. We deliberately chose Workers over Cloudflare Pages, even though Pages is the more common choice for a static site — it keeps deploys CI-driven like every other service in this project, rather than relying on Pages' dashboard-based git integration.
+Serves the PWA frontend. Workers rather than Cloudflare Pages, even though Pages is the more common choice for a static site, so that deploys stay CI-driven like every other service in this project rather than relying on Pages' dashboard-based git integration.
 
 ### ML training compute — Colab / Kaggle free-tier GPU
 

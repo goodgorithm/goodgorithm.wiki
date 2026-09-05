@@ -1,6 +1,6 @@
 # Local Development
 
-Everything needed to run the full stack — Postgres, Redis, `ingestion`/`processing`/`api`/`web` — on your own machine instead of `staging`, from a clean checkout to a real post flowing end to end. Validated hands-on (every command below was actually run, not written from reading the code) against Supabase CLI `2.113.0`.
+Everything needed to run the full stack — Postgres, Redis, `ingestion`/`processing`/`api`/`web` — on your own machine instead of `staging`, from a clean checkout to a real post flowing end to end. Validated against Supabase CLI `2.113.0`.
 
 For per-service install/run/test commands once everything's wired up, see `CLAUDE.md`'s Development section — this page covers the gap that section doesn't: where `DATABASE_URL`/`REDIS_URL` actually come from locally, and the order to bring things up in.
 
@@ -61,7 +61,7 @@ DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres
 docker run -d --name goodgorithm-valkey -p 6379:6379 valkey/valkey:8-alpine
 ```
 
-This is a genuine drop-in today — `processing/`'s Redis client is stock `redis-py` speaking plain `redis://` (see issue #89), not Upstash's old REST-only protocol. No proxy, no hosted instance, no workaround needed; this has been run and validated directly.
+`processing/`'s Redis client is stock `redis-py` speaking plain `redis://`, so local Valkey is a drop-in — no proxy or hosted instance needed.
 
 **Checkpoint**: `docker exec goodgorithm-valkey valkey-cli ping` → `PONG`.
 
@@ -69,7 +69,7 @@ This is a genuine drop-in today — `processing/`'s Redis client is stock `redis
 
 Leave `R2_ACCOUNT_ID`/`R2_ACCESS_KEY_ID`/`R2_SECRET_ACCESS_KEY`/`R2_BUCKET_NAME` unset in `processing/.env`. `config.r2_configured()` gates this cleanly — with it unset, `processing/` falls back to VADER for sentiment and a keyword taxonomy for category, both already-shipped, fully-supported paths (see the Sentiment model loading / Categorization sections elsewhere in this wiki), not a degraded hack. The trade-off: you're not exercising the real trained CNN/classifier locally. If you specifically need to, see the `release-sentiment-model`/`release-category-classifier` skills — that's a separate, occasional workflow, not part of ordinary local dev.
 
-One real consequence worth knowing up front, found while validating this page: the keyword-taxonomy fallback is noticeably less confident than the trained classifier — most locally-scored posts end up with an empty `category` (matches none of the four categories), and `web/`'s UI has no "unfiltered" view (every tab is a specific category). Don't be surprised if a small local session's default category tab shows "No posts yet" — see the checkpoint in step 5d below for how to confirm things are actually working regardless.
+One real consequence worth knowing up front: the keyword-taxonomy fallback is noticeably less confident than the trained classifier — most locally-scored posts end up with an empty `category` (matches none of the four categories), and `web/`'s UI has no "unfiltered" view (every tab is a specific category). Don't be surprised if a small local session's default category tab shows "No posts yet" — see the checkpoint in step 5d below for how to confirm things are actually working regardless.
 
 ## 4. Wiring `.env` per service
 
