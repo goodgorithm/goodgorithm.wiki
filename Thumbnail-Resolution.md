@@ -19,7 +19,7 @@ Fills in a link-card thumbnail when the source platform didn't capture one — a
 
 `og:image` and `twitter:image` are matched by two *separate* regex pairs, not one combined pattern — a combined pattern would just find whichever tag happens to appear first in the document, which isn't the same as preferring `og:image` (the more universally-supported tag) whenever both are present. `resolve_thumbnail` tries `og:image` first, `twitter:image` only as a fallback. Each pair also handles both attribute orderings different site generators use (`property="og:image" content="..."` vs. `content="..." property="og:image"`).
 
-The matched `content` attribute value is HTML-entity-unescaped (`html.unescape`) before being returned — a real production page's `og:image` came back with a literal `&amp;` between query parameters, which would otherwise corrupt the URL's query string when actually fetched. The unescaped URL is also re-checked through `_is_safe_public_url` before being returned, since it's about to be handed to `api/`'s attachment-parsing as a URL the frontend will load images from.
+Some pages return an `og:image` value containing a literal `&amp;` between query parameters, which would corrupt the URL's query string when fetched, so the matched `content` attribute value is HTML-entity-unescaped (`html.unescape`) before return. The unescaped URL is also re-checked through `_is_safe_public_url` before being returned, since it's about to be handed to `api/`'s attachment-parsing as a URL the frontend will load images from.
 
 ## Finding the link that needs a thumbnail
 

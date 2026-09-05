@@ -1,6 +1,6 @@
 # Categorization
 
-How a post gets assigned one of the 4 categories (`science_technology`, `arts_culture`, `food_dining`, `diaries_daily_life`) that `/feed`'s `?category=` filter and `web/`'s category selector use (displayed as "Daily Life" in the UI). This page covers the *mechanism* — `processing/src/pipeline_stages/category_model.py` and `taxonomy.py`. See `CLAUDE.md`'s Category filtering section for why these are the current categories and why a trained classifier replaced the original keyword-only version; earlier iterations of the taxonomy live in git history and closed issues, not here.
+How a post gets assigned one of the 4 categories (`science_technology`, `arts_culture`, `food_dining`, `diaries_daily_life`) that `/feed`'s `?category=` filter and `web/`'s category selector use (displayed as "Daily Life" in the UI). This page covers the *mechanism* — `processing/src/pipeline_stages/category_model.py` and `taxonomy.py`. See `CLAUDE.md`'s Category filtering section for why these are the categories.
 
 ## Two paths, one process-wide choice
 
@@ -42,9 +42,9 @@ For each of the 4 categories, `categorize()` sums term hits and phrase hits into
 
 ## Tokenization and a known ONNX numerical-fidelity gap
 
-As of `v5`, the trained classifier's `TfidfVectorizer` uses `stop_words=None` and a widened `token_pattern` (`\b\w+\b` instead of sklearn's default 2-character-minimum) — both exist to keep sklearn's own tokenization and skl2onnx's exported ONNX graph in agreement about which bigrams exist in a document. Either a removed stopword or a dropped short token fragment (e.g. the `s` in `it's`) leaves a gap that sklearn still bridges into a bigram from the surviving neighbors, but that skl2onnx's exported graph doesn't reproduce — see `CLAUDE.md`'s Category filtering section for the full diagnosis and why each fix takes the shape it does.
+The trained classifier's `TfidfVectorizer` uses `stop_words=None` and a widened `token_pattern` (`\b\w+\b`) so sklearn's tokenization and the exported ONNX graph agree on which bigrams a document contains. A removed stopword or a dropped short token fragment (e.g. the `s` in `it's`) leaves a gap sklearn bridges into a bigram from the surviving neighbors but the exported graph doesn't, so reverting either setting silently skews bigrams and the vector's L2 normalization.
 
-A separate, smaller gap is known and accepted rather than fixed: skl2onnx's export of `sublinear_tf=True` computes a measurably different weight than sklearn whenever a term repeats within one post. Bounded (audited at p99 diff 0.016 against the full `test_2021` set) and pre-existing in every version, not something `v5` introduced — the ONNX/sklearn parity check's tolerance (`atol=0.03` as of `v5`) is set with this in mind, not to paper over a regression. See `CLAUDE.md` for the full numbers.
+A separate, smaller gap remains: skl2onnx's export of `sublinear_tf=True` computes a slightly different weight than sklearn when a term repeats within a post. The difference is bounded (p99 0.016 on `test_2021`) and the parity check's `atol=0.03` accounts for it.
 
 ## Batching
 
