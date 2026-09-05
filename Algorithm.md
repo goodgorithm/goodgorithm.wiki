@@ -26,13 +26,14 @@ The first post seen for a cluster is canonical; later near-duplicates join the s
 
 ## 3. Bot filter
 
-Defensive-only: this stage can exclude a post from ranking, but never boost one. Three purely content- and behavior-derived signals — nothing here reads likes, follows, or reposts:
+Defensive-only: this stage can exclude a post from ranking, but never boost one. Four purely content- and behavior-derived signals — nothing here reads likes, follows, or reposts:
 
 - **Posting velocity** — posts in the last hour, capped at 15/hour for scoring.
 - **Self-duplication** — has this author already posted into this exact dedup cluster before?
 - **Lexical spam patterns** — link density, hashtag density, and ALL-CAPS ratio, each capped independently; the *worst* of the three counts, not the average.
+- **Template repetition** — the same fixed skeleton (an author's first and last few words) wrapped around varying middle content, repeated across their posts — the shape dedup's whole-text similarity misses.
 
-These combine into a weighted score — velocity 40%, self-duplication 35%, lexical 25% — and 0.5 or above flags a post as bot-like, excluding it from ranking. Velocity alone, even maxed out, can never cross that threshold by itself — a genuinely active person during breaking news shouldn't get flagged from that signal alone.
+These combine into a weighted score — velocity 30%, self-duplication 25%, lexical 20%, template repetition 25% — and 0.5 or above flags a post as bot-like, excluding it from ranking. Velocity alone, even maxed out, can never cross that threshold by itself — a genuinely active person during breaking news shouldn't get flagged from that signal alone.
 
 ## 4. Topicality
 
@@ -53,10 +54,10 @@ Output is a single score from -1 to 1. If no trained model can be loaded, the pi
 Every post gets a single content-derived base score:
 
 ```
-base_score = positivity(sentiment) × topicality × recency_decay × context_penalty × link_share_penalty
+base_score = positivity(sentiment) × topicality × recency_decay × context_penalty × link_share_penalty × aggregator_penalty
 ```
 
-`positivity` is the sentiment score floored at zero. `recency_decay` halves every 12 hours and is a pure function of post age. `context_penalty` and `link_share_penalty` are content-derived devalue multipliers, `1.0` for most posts: the first down-weights a Bluesky reply to a different author, the second a "bare link-share" whose own text adds nothing beyond its link card's title. There is no field anywhere in this computation that could carry a like, repost, or follower count, even accidentally.
+`positivity` is the sentiment score floored at zero. `recency_decay` halves every 12 hours and is a pure function of post age. `context_penalty`, `link_share_penalty`, and `aggregator_penalty` are content-derived devalue multipliers, `1.0` for most posts: the first down-weights a Bluesky reply to a different author, the second a "bare link-share" whose own text adds nothing beyond its link card's title, the third a post from a Mastodon aggregator instance that only syndicates automated headline reposts. There is no field anywhere in this computation that could carry a like, repost, or follower count, even accidentally.
 
 ## 7. Ranking (MMR)
 

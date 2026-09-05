@@ -72,7 +72,7 @@ A small sample size risks badly undercounting the true average on a skewed keysp
 
 ### Parameters
 
-- **`REDIS_MAX_BYTES`** (default `3221225472` = 3GB, tracking `goodgorithm-redis`'s `--maxmemory 3gb`) — lives in `config.py`. Must be greater than 0 (validated at startup — it's a divisor in the usage-ratio calculation).
+- **`REDIS_MAX_BYTES`** (default `5368709120` = 5GB, tracking `goodgorithm-redis`'s `--maxmemory 5gb` on its 8GB container) — lives in `config.py`. Must be greater than 0 (validated at startup — it's a divisor in the usage-ratio calculation).
 - **`REDIS_SOFT_LIMIT_RATIO`** (default `0.70`) — also `config.py`, same cross-module reasoning as `REDIS_MAX_BYTES`.
 - **`REDIS_GUARD_SCAN_COUNT`** (default `500`) — local to this module; the `SCAN` `COUNT` hint used by `clear_expendable_data`.
 - **`REDIS_GUARD_MEMORY_SAMPLE_SIZE`** (default `2000`) — local to this module; how many keys `estimate_used_memory_bytes()` samples per check.
