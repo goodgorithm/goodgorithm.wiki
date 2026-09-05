@@ -8,6 +8,7 @@ The `infra/` supporting code under `processing/src/` — everything that isn't a
 - [`infra/degradation.py`](#infradegradationpy)
 - [`infra/status_server.py`](#infrastatus_serverpy)
 - [`infra/model_store.py`](#inframodel_storepy)
+- [`infra/corpus_store.py`](#infracorpus_storepy--the-text-corpus)
 - [`infra/network_detector.py`](#infranetwork_detectorpy)
 - [`infra/redis_client.py`](#infraredis_clientpy)
 
@@ -104,7 +105,23 @@ The top-level `status` field is `"degraded"` when `snapshot()` is non-empty **or
 
 See `CLAUDE.md`'s R2 sentiment-model registry paragraph for the versioning scheme itself (immutable `<prefix>/<version>/` artifacts, one atomically-flippable `<prefix>/latest.json` pointer) and why it's the reference pattern to extend rather than fork. The one mechanism worth calling out here: `ModelStore` is a `Protocol`, not a base class `R2ModelStore` inherits from — `sentiment.py`/`category_model.py`'s `load_model(store: ModelStore | None = None)` functions take one as an optional parameter, so tests substitute a fake store (see `test_model_store.py`'s `FakeS3Client`) without touching R2 or boto3 at all, while production code just omits the argument and gets a real `R2ModelStore`.
 
-No tunable constants live in this module — R2 credentials (`R2_ACCOUNT_ID` etc.) are already in `config.py`, and there's no local timeout/retry knob to expose (boto3's own client defaults apply).
+No tunable constants live in this module — R2 credentials (`R2_ACCOUNT_ID` etc.) are already in `config.py`, and there's no local timeout/retry knob to expose (boto3's own client defaults apply). The boto3 S3 client construction itself lives in `infra/r2.py` (`client(account_id, access_key_id, secret_access_key)`), shared with `infra/corpus_store.py` — the two use different credential sets and different buckets.
+
+## `infra/corpus_store.py` — the text corpus
+
+`processing/` writes the text of feed-eligible posts to a long-lived corpus in a dedicated R2 bucket (`goodgorithm-corpus`) — the substrate for a future domain-matched embedding. Nothing consumes it yet; it is only being accumulated. It has its own credential set (`R2_CORPUS_*` in `config.py`) separate from the models bucket, and the whole thing is inert unless `CORPUS_EXPORT_ENABLED` is set **and** all four `R2_CORPUS_*` vars are present — so staging and local dev never accumulate a corpus; production opts in.
+
+### The export sweep — `pipeline.export_corpus()`
+
+Same interval-driven shape as the resolver sweeps: a bounded batch of pending rows, do the work, mark done via a nullable `processed_posts.exported_at` (migration `0020`, set once, never re-derived — same contract as `moderation_checked_at`). Only **dedup-canonical** rows are exported — near-duplicate crossposts and syndicated reposts would bias a trained embedding — and each batch is grouped by `(source, processed_at date)` into one gzipped NDJSON object per group at `raw/YYYY/MM/DD/<source>-<epoch>-<uuid>.ndjson.gz`. `exported_at` is written only for rows whose R2 PUT actually succeeded, so a failed object is picked up again next sweep. Each record is raw post text plus `source`, `created_at`, `category`, `category_method`, `pipeline_version`, `dedup_cluster_id` — deliberately no `sentiment_score` (circular for training a sentiment model), no author, no engagement.
+
+### The maturity delay — `EXPORT_CORPUS_MIN_AGE_HOURS`
+
+Three retroactive-exclusion paths can remove a post *after* it's scored: `moderation_recheck`'s one-shot Bluesky label check, `ingestion/`'s real-time label stream, and `purge_blocked_authors` (which re-runs forever). Rather than hook every one of them to also rewrite the corpus, the sweep simply holds a post back until it has survived `EXPORT_CORPUS_MIN_AGE_HOURS` (default 6) — long enough for all three to have fired, and still far inside the 24h retention window. Bluesky rows additionally require `moderation_checked_at IS NOT NULL`. The candidate query orders **oldest-first** (unlike the resolvers' newest-first): this sweep races retention, so it drains toward the delete cutoff. The residual — an author blocked 6–24h after posting *and* after the post was archived — is rare, text-only, and already gone from the live feed.
+
+### Compaction — `pipeline.compact_corpus()`
+
+Checked once per UTC day, on the first loop iteration at or after `COMPACT_CORPUS_DAILY_HOUR_UTC` (default 4) and on the first iteration after any restart — a fixed elapsed-seconds interval would reset on every `processing/` restart and never reach a month scale. For each complete month with no shard yet it streams that month's `raw/` objects, drops exact-text duplicates (a 16-byte hash per unique post held in memory for the month), and writes one `shards/YYYY-MM.ndjson.gz`. This is what makes the export sweep's exactly-once semantics a non-issue — a re-export inside the retry window, a mid-batch restart, a stray write, or the same text from two sources all collapse here. A completed month never gains new `raw/` objects, so a month that already has a shard is skipped, making the daily check a couple of list calls on every day except the one after a month rolls over. `raw/` objects are not deleted; a consumer reads `shards/` plus the current month's `raw/`.
 
 ## `infra/network_detector.py`
 

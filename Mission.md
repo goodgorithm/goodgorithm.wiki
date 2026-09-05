@@ -23,6 +23,7 @@ Three things are non-negotiable in how this gets built. Not preferences — cons
 - **Free and ad-free, forever.** No paywall, no premium tier, no ads. If this project needs support to keep running, that support is voluntary and community-driven — never funded by selling access to you or your data.
 - We can back that with more than a promise: our API has no accounts, no login, and holds no user data by design. There's nothing to sell even if we ever wanted to. The architecture makes the commitment true, not just stated.
 - **Open by default.** The code, the model weights, and the training data behind the algorithm are all published. If you don't trust what we're saying about how a post got selected, you don't have to — you can go look.
+- **We keep a text corpus, and we're saying so.** The text of posts that clear the feed's filters is retained long-term in an internal corpus. It holds post text and a little derived metadata (source, topic category, timestamp) — never account identities, and never likes, reposts, or follower counts — and the same moderation exclusions that keep something out of the feed keep it out of the corpus. Right now it is only being accumulated: **nothing is trained on it.** If and when it is used to train a model, both the corpus itself and the resulting model will be published, the same as the code, model weights, and training datasets already are.
 
 ## Join us
 

@@ -34,7 +34,9 @@ A self-hosted Valkey instance, running as its own Railway service on the same pr
 
 ### Object storage — Cloudflare R2
 
-Stores model checkpoints, training datasets, and — in the interest of transparency — periodic public samples of what the pipeline ingested and selected. R2 is used specifically because it charges no egress fees: since training data and model weights are published publicly, letting people download them shouldn't cost anything extra.
+The `goodgorithm-models` bucket stores model checkpoints, training datasets, and — in the interest of transparency — periodic public samples of what the pipeline ingested and selected. R2 is used specifically because it charges no egress fees: since training data and model weights are published publicly, letting people download them shouldn't cost anything extra.
+
+A second bucket, `goodgorithm-corpus`, holds a long-lived archive of feed-eligible post text (text and light metadata only — no identities, no engagement signals, same moderation bar as the feed), being accumulated toward eventually training a domain-matched embedding. It is not used for anything today and is not yet public; if and when it is used for training, both the corpus and the resulting model will be published like everything else here.
 
 ### Backend hosting — Railway
 

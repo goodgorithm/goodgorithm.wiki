@@ -88,6 +88,34 @@ Cloudflare R2 credentials for the trained-model registry (sentiment CNN, categor
 
 Pins the exact model version to load instead of resolving R2's `latest.json` pointer — used for a controlled rollout or a rollback (see the `release-sentiment-model`/`release-category-classifier` skills). Unset resolves to whatever's currently marked latest.
 
+## Text corpus export
+
+The whole corpus export (see [Processing infrastructure](Processing-Infrastructure#infracorpus_storepy--the-text-corpus)) is off unless `CORPUS_EXPORT_ENABLED` is truthy **and** all four `R2_CORPUS_*` vars are set — production only. With the switch off, none of the interval/batch vars below have any effect.
+
+### `CORPUS_EXPORT_ENABLED` (optional, default off)
+
+The master switch. Truthy values: `1`, `true`, `yes` (case-insensitive). Off in `.env.example`, off in local dev, off in staging.
+
+### `R2_CORPUS_ACCOUNT_ID` / `R2_CORPUS_ACCESS_KEY_ID` / `R2_CORPUS_SECRET_ACCESS_KEY` / `R2_CORPUS_BUCKET_NAME` (optional, all four or none)
+
+Cloudflare R2 credentials for the `goodgorithm-corpus` bucket — a separate access key and bucket from the `R2_*` set above. `R2_CORPUS_ACCOUNT_ID` is the same value as `R2_ACCOUNT_ID` (one Cloudflare account); the vars are kept parallel so each store's config check is "all four of mine present."
+
+### `EXPORT_CORPUS_INTERVAL_SECONDS` (optional, default `300`) / `EXPORT_CORPUS_BATCH_SIZE` (optional, default `2000`)
+
+How often the export sweep runs and how many pending rows it takes per run. `2000` per 5 min clears the steady-state inflow (~170 canonical posts/min) with wide margin, and drains a backlog well within the retention window.
+
+### `EXPORT_CORPUS_MIN_AGE_HOURS` (optional, default `6`)
+
+How long a scored post is held back before it can be archived, so every retroactive-exclusion path (`moderation_recheck`, the real-time label stream, `purge_blocked_authors`) has fired first. Must stay comfortably below `RETENTION_HOURS` minus the sweep interval.
+
+### `COMPACT_CORPUS_DAILY_HOUR_UTC` (optional, default `4`)
+
+The compaction pass is checked once per UTC day, on the first loop iteration at or after this hour (and on the first iteration after any restart — an elapsed-seconds timer would reset on every restart and never reach a month-scale interval). It rewrites each complete month's `raw/` objects into one exact-text-deduped `shards/YYYY-MM.ndjson.gz`; a month that already has a shard is skipped, so on every day except the one after a month rolls over the check is just a couple of list calls. Set to an off-peak hour so the month-of-reads doesn't compete with the main loop.
+
+### `CORPUS_R2_PREFIX` (optional, default `corpus`)
+
+Key prefix inside the corpus bucket; `raw/` and `shards/` live under it.
+
 ## Monitoring
 
 ### `HEARTBEAT_URL_PROCESSING` (optional)

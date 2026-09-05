@@ -69,6 +69,12 @@ Some fediverse accounts are automated aggregators — services that syndicate a 
 
 We don't exclude these — an aggregator isn't off-mission, and the occasional reshare is worth seeing — but we do down-weight them in ranking. A short, hand-curated list of aggregator home instances lives in the database; a post whose account is hosted on one has its ranking score cut, so it can still appear but well down the feed. An instance goes on the list only after a measurement pass shows it contributing a large share of ranked volume as automated syndication — not for being merely prolific. This is a separate list from the exclusion blocklists above, on purpose: it demotes, it never deletes. Same rule as the rest of this page — it reads no engagement signals and runs no LLM; the only input is which instance the account is hosted on.
 
+## The text corpus
+
+Separately from the live feed, the text of posts that pass every filter on this page is kept in a long-lived internal corpus, meant for eventually training the project's own classical-ML models — a domain-matched word embedding for the sentiment model is the motivating case. **Right now it is only being accumulated — nothing is trained on it.** Everything on this page still applies to it: a post excluded from the feed is never added to the corpus, and a post whose author is later blocked, or that picks up a moderation label after the fact, is held back until those retroactive checks have had their chance. It stores post text plus a little derived metadata (source, category, timestamp) — never account identities, never engagement counts.
+
+If and when the corpus is used for training, both the corpus data and the resulting model will be published, consistent with the [Mission](Mission) page's commitment that the code, the model weights, and the training data behind the algorithm are all open.
+
 ## How this evolves
 
 This isn't a fixed list. The hashtag and label sets above are meant to be extended as new unambiguous patterns show up, and the spam/bot filter is expected to get more capable over time, not to stay exactly as described here forever. If this document and the actual code ever disagree, trust the code — and tell us, because that means this page is stale.
