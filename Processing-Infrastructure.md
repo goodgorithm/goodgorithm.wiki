@@ -105,7 +105,7 @@ The top-level `status` field is `"degraded"` when `snapshot()` is non-empty **or
 
 See `CLAUDE.md`'s R2 sentiment-model registry paragraph for the versioning scheme itself (immutable `<prefix>/<version>/` artifacts, one atomically-flippable `<prefix>/latest.json` pointer) and why it's the reference pattern to extend rather than fork. The one mechanism worth calling out here: `ModelStore` is a `Protocol`, not a base class `R2ModelStore` inherits from — `sentiment.py`/`category_model.py`'s `load_model(store: ModelStore | None = None)` functions take one as an optional parameter, so tests substitute a fake store (see `test_model_store.py`'s `FakeS3Client`) without touching R2 or boto3 at all, while production code just omits the argument and gets a real `R2ModelStore`.
 
-No tunable constants live in this module — R2 credentials (`R2_MODELS_*`, with the legacy unprefixed `R2_*` names accepted as a fallback) are already in `config.py`, and there's no local timeout/retry knob to expose (boto3's own client defaults apply). The boto3 S3 client construction itself lives in `infra/r2.py` (`client(account_id, access_key_id, secret_access_key)`), shared with `infra/corpus_store.py` — the two use different credential sets and different buckets.
+No tunable constants live in this module — R2 credentials (`R2_MODELS_*`) are already in `config.py`, and there's no local timeout/retry knob to expose (boto3's own client defaults apply). The boto3 S3 client construction itself lives in `infra/r2.py` (`client(account_id, access_key_id, secret_access_key)`), shared with `infra/corpus_store.py` — the two use different credential sets and different buckets.
 
 ## `infra/corpus_store.py` — the text corpus
 
