@@ -4,7 +4,7 @@ This walks through exactly what happens to a post between the moment it's ingest
 
 For the function-level detail behind the scoring stages below — the exact order `processing/`'s pipeline runs its checks in, and why — see [Pipeline Internals](Pipeline-Internals).
 
-**Ingestion → Dedup → Bot filter → Topicality → Sentiment → Base score → Ranking (MMR) → API**
+**Ingestion → Dedup → Bot filter → Topicality → Sentiment → Category → Base score → Ranking (MMR) → API**
 
 ## 1. Ingestion
 
@@ -45,11 +45,17 @@ Combines two signals:
 
 ## 5. Sentiment
 
-A small convolutional neural network ([Kim 2014](https://arxiv.org/abs/1408.5882)-style: parallel convolutions over word embeddings, global max-pooling, dropout, a linear 3-way classifier), trained on three public sentiment datasets — [Sentiment140](https://help.sentiment140.com/for-students), [TweetEval](https://github.com/cardiffnlp/tweeteval)/[SemEval-2017](https://aclanthology.org/S17-2088/), and [GoEmotions](https://arxiv.org/abs/2005.00547) — harmonized into one negative/neutral/positive scheme — and exported to ONNX for lightweight, GPU-free inference.
+A small convolutional neural network ([Kim 2014](https://arxiv.org/abs/1408.5882)-style: parallel convolutions over word embeddings, global max-pooling, dropout, a linear 3-way classifier), trained on five public sentiment datasets — [Sentiment140](https://help.sentiment140.com/for-students), [TweetEval](https://github.com/cardiffnlp/tweeteval)/[SemEval-2017](https://aclanthology.org/S17-2088/), [Tweet Sentiment Extraction](https://www.kaggle.com/competitions/tweet-sentiment-extraction), [GoEmotions](https://arxiv.org/abs/2005.00547), and [dair-ai/emotion](https://huggingface.co/datasets/dair-ai/emotion) — harmonized into one negative/neutral/positive scheme, with Sentiment140's large, weakly-labeled bulk down-weighted so the four smaller human-labeled sets aren't drowned out — and exported to ONNX for lightweight, GPU-free inference.
 
 Output is a single score from -1 to 1. If no trained model can be loaded, the pipeline falls back automatically to [VADER](https://ojs.aaai.org/index.php/ICWSM/article/view/14550), a rule-based sentiment lexicon — which scorer produced a given score is recorded alongside it, never hidden after the fact.
 
-## 6. Base score
+## 6. Category
+
+Each post is also assigned one of four content categories — **science & technology, arts & culture, food & dining, diaries / daily life** — used to let a reader filter the feed to one subject. The primary mechanism is a trained TF-IDF + logistic-regression classifier (classical ML, same constraint as sentiment); a keyword/phrase matcher is the whole-process fallback when the classifier can't load, and which one produced a label is recorded per post. A post whose text doesn't clear a confidence threshold gets no category and simply won't appear under a category filter.
+
+Category is deliberately **not** an input to the base score or the ranking below — it's a post-hoc filter on top of `rank_score`, never a scoring signal, so it can't quietly become a thumb on the scale.
+
+## 7. Base score
 
 Every post gets a single content-derived base score:
 
@@ -59,21 +65,21 @@ base_score = positivity(sentiment) × topicality × recency_decay × context_pen
 
 `positivity` is the sentiment score floored at zero. `recency_decay` halves every 12 hours and is a pure function of post age. `context_penalty`, `link_share_penalty`, and `aggregator_penalty` are content-derived devalue multipliers, `1.0` for most posts: the first down-weights a Bluesky reply to a different author, the second a "bare link-share" whose own text adds nothing beyond its link card's title, the third a post from a Mastodon aggregator instance that only syndicates automated headline reposts. There is no field anywhere in this computation that could carry a like, repost, or follower count, even accidentally.
 
-## 7. Ranking (MMR)
+## 8. Ranking (MMR)
 
 Every processing cycle, the eligible pool is re-ranked from scratch. Eligible means: not bot-flagged, dedup-canonical, and sentiment score at or above 0.3. The pool is windowed to the last 72 hours — bounded tighter in practice by the current 24-hour data retention — and capped at the top 2,000 posts by base score if it's larger than that, so ranking stays computationally bounded.
 
-Ranking uses [Maximal Marginal Relevance (MMR)](https://doi.org/10.1145/290941.291025): it greedily builds the ranked list one post at a time, picking whichever remaining post maximizes `0.7 × base_score − 0.3 × (similarity to posts already selected)`. Similarity blends TF-IDF cosine similarity and shared-entity overlap, weighted equally. This is what stops one big story from filling the feed with near-identical posts.
+Ranking uses [Maximal Marginal Relevance (MMR)](https://doi.org/10.1145/290941.291025): it greedily builds the ranked list one post at a time, picking whichever remaining post maximizes `0.7 × base_score − 0.3 × (similarity to posts already selected)`. Similarity blends three signals: TF-IDF cosine similarity and shared-entity overlap (the two content signals, weighted equally), plus a same-author term weighted much more heavily — two posts from one account count as "similar" for the diversity penalty regardless of topic, so a single prolific source can't keep refilling the feed from its own backlog once genuinely diverse alternatives run out. This is what stops one big story, or one loud source, from filling the feed.
 
-## 8. Serving
+## 9. Serving
 
 The API is stateless, read-only, and unauthenticated — no login, nothing user-specific about the response. The feed is paginated with an opaque cursor so results stay stable as new posts get scored between requests. Every post includes its full component scores, not just its final position.
 
 ## Model training and publishing
 
-The sentiment CNN is trained separately from the always-on pipeline — periodically, by a human, on a free Colab or Kaggle GPU — then published as an immutable, versioned artifact alongside audit metadata (dataset composition, evaluation metrics, the exact commit it was trained against). Promoting a version to "live" is a separate, deliberately-gated step from publishing it.
+The two trained models — the sentiment CNN and the category classifier — are trained separately from the always-on pipeline: periodically, by a human, in a notebook (the CNN on a free Colab or Kaggle GPU; the classifier needs no GPU). Each is published as an immutable, versioned artifact alongside audit metadata (dataset composition, evaluation metrics, the exact commit it was trained against). Promoting a version to "live" is a separate, deliberately-gated step from publishing it.
 
-Every time a version is promoted to production, its weights are also mirrored to a public GitHub Release, so the exact model running in production is genuinely downloadable by anyone — not just claimed to be open.
+Every time a version is promoted to production, its weights are also mirrored to a public GitHub Release, so the exact models running in production are genuinely downloadable by anyone — not just claimed to be open.
 
 ## Data retention
 

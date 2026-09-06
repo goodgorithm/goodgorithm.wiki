@@ -27,10 +27,10 @@ Three things are non-negotiable in how this gets built. Not preferences — cons
 
 ## Join us
 
-The codebase is public and MIT-licensed today, but honestly: we're not yet set up to take outside contributions well, and we'd rather say that plainly than pretend otherwise. When that opens up, here's what to expect.
+The codebase is public and MIT-licensed, and open for outside contributions — issues, discussions, and pull requests are all welcome. [`CONTRIBUTING.md`](https://github.com/goodgorithm/goodgorithm/blob/main/CONTRIBUTING.md) is the actual workflow (issue search, branch naming, PRs); the wiki's [Local Development](Local-Development) page covers getting the full stack running on your own machine.
 
 We're looking for people who actually want the three principles above to hold, not just tolerate them — they're the review bar for anything that gets merged, not a mission statement that stops applying once you're looking at a pull request. If a contribution technically works but leans even a little toward re-engagement mechanics or opaque scoring, it's not going in, and we'd rather tell you that up front than after you've built it.
 
 One more thing worth being upfront about, in the same spirit as the transparency we're asking of the algorithm itself: a meaningful share of this codebase has been built with AI pair-programming (Claude Code), openly and on purpose. We think that's consistent with everything above, not in tension with it — but you should know it going in.
 
-If that sounds like your kind of project, we're glad you're here. Watch this space for how to get involved.
+If that sounds like your kind of project, we're glad you're here.

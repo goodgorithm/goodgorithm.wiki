@@ -1,6 +1,6 @@
 # Infrastructure
 
-This page documents the tools and architecture behind Goodgorithm's pipeline, published for transparency. It's meant to give anyone — contributors, journalists, or the curious — a clear picture of what the system is built on and why, without requiring access to our internal planning docs.
+This page documents the tools and architecture behind Goodgorithm's pipeline, published for transparency. It's meant to give anyone — contributors, journalists, or the curious — a clear picture of what the system is built on and why, without having to read the whole codebase to get the gist.
 
 This is a description of our setup, not a tutorial guaranteed to reproduce it exactly. Provider pricing, free-tier limits, and product names change over time — verify current details with each provider before relying on them.
 
@@ -52,7 +52,7 @@ The sentiment model is small (a handful of convolutional layers over short socia
 
 ### Source control & docs — GitHub
 
-Code and version history live in the public GitHub repo. Public documentation — including this page — lives in the GitHub Wiki attached to that same repo. Broader internal research and decision-making live in a private Notion workspace, not published.
+Code and version history live in the public GitHub repo. Public documentation — including this page — lives in the GitHub Wiki attached to that same repo. Planning, research notes, and the record of why past decisions were made live in the repo's GitHub issues (open and closed), not a separate system.
 
 ### Monitoring — Healthchecks.io & Better Stack
 
