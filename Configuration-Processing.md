@@ -80,9 +80,9 @@ This check runs on its own throttle (`REDIS_GUARD_INTERVAL_SECONDS`, default 30s
 
 ## Trained models
 
-### `R2_ACCOUNT_ID` / `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_BUCKET_NAME` (optional, all four or none)
+### `R2_MODELS_ACCOUNT_ID` / `R2_MODELS_ACCESS_KEY_ID` / `R2_MODELS_SECRET_ACCESS_KEY` / `R2_MODELS_BUCKET_NAME` (optional, all four or none)
 
-Cloudflare R2 credentials for the trained-model registry (sentiment CNN, category classifier). Absence just means `sentiment.py` falls back to VADER and `category_model.py` falls back to `taxonomy.py`'s keyword matcher — it should never block the rest of the service from starting.
+Cloudflare R2 credentials for the trained-model registry (sentiment CNN, category classifier), pointing at the `goodgorithm-models` bucket — a separate set from `R2_CORPUS_*`. Absence just means `sentiment.py` falls back to VADER and `category_model.py` falls back to `taxonomy.py`'s keyword matcher — it should never block the rest of the service from starting. The legacy unprefixed names (`R2_ACCOUNT_ID` etc.) are still read as a fallback while environments migrate.
 
 ### `SENTIMENT_MODEL_VERSION` / `CATEGORY_MODEL_VERSION` (optional)
 
