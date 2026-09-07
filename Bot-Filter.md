@@ -24,6 +24,12 @@ Catches a fixed template wrapped around long variable content (e.g. "Now playing
 
 The window is 3 words / 2 words rather than a wider 4 / 3: a templated-radio-bot account rotating across several differently-branded "stations" can have its own emoji landing on word 4 and its own genre hashtag in the last 3 words, which under a wider window would split one account's repeat count across several skeletons instead of accumulating in one. The narrower window unifies all of an account's stations into a single skeleton.
 
+## Now-playing override
+
+A "now playing on `<station>`" radio/stream post's individual spam signals are each weak — a station typically posts a few times an hour (well under the velocity threshold), each track is its own [Deduplication](Deduplication) cluster (no self-duplication), and the per-track hashtag tail fragments the generic template skeleton — so the weighted `bot_score` alone rarely reaches `0.5` even for a prolific station. But the *shape* is unmistakable and heavily concentrated on automated accounts.
+
+`nowplaying_shape(text)` recognizes the structured forms — `now playing on <station>`, `#nowplaying on <station>`, `live now on <station>`, the link-free `BBC Radio N … Now Playing …` broadcast shape, and the `Artist: … Title: … Station: …` federated-bot block — and returns a per-station key, or `None` for a bare `#nowplaying` tag, a "tune in" / "streaming live" post, or a person naming a track they like. When it matches, `score_bot` feeds the key to `bump_template_repeat` under an `"np:"` namespace (so it can't collide with the generic skeleton) and, once one `canonical_account_id` reaches `BOT_FILTER_NOWPLAYING_REPEAT_THRESHOLD` matches in the window, forces `is_bot` regardless of the weighted score. `nowplaying_component` on `BotScore` records how far along that count a post is (`0.0` for any post the shape doesn't match). A singleton "now playing on …" from a real person can never reach the threshold. The [Ranking](Ranking) page's `nowplaying_demote.py` reuses the same `nowplaying_shape` detector to devalue — rather than exclude — the shape that stays under this count.
+
 ## Redis state and TTLs
 
 All three pieces of state — velocity, self-duplication cluster membership, template-repeat counts — are ephemeral, TTL'd Redis keys; Postgres holds the durable `is_bot`/`bot_score` result. Two different TTL *shapes* are deliberately in play, not one:
@@ -43,7 +49,7 @@ Each of `bump_velocity`/`check_and_record_self_duplicate`/`bump_template_repeat`
 
 ## Parameters
 
-All fifteen below are environment-configurable; the defaults are an empirically-validated configuration — **treat any change as unvalidated** until re-checked against real production data.
+All sixteen below are environment-configurable; the defaults are an empirically-validated configuration — **treat any change as unvalidated** until re-checked against real production data.
 
 - **`BOT_FILTER_VELOCITY_WINDOW_SECONDS`** (default `3600` = 1h) — the posting-velocity window.
 - **`BOT_FILTER_VELOCITY_THRESHOLD`** (default `15`) — posts/hour at which the velocity component maxes out. Must be at least 1 (validated at startup — it's used as a divisor).
@@ -52,6 +58,7 @@ All fifteen below are environment-configurable; the defaults are an empirically-
 - **`BOT_FILTER_TEMPLATE_PREFIX_WORDS`** / **`BOT_FILTER_TEMPLATE_SUFFIX_WORDS`** (default `3` / `2`) — the skeleton window; see Template repetition above.
 - **`BOT_FILTER_TEMPLATE_REPEAT_TTL_SECONDS`** (default `86400` = 24h) — the rolling TTL for template-repeat counters; see Redis state and TTLs above.
 - **`BOT_FILTER_TEMPLATE_REPEAT_THRESHOLD`** (default `5`) — same-skeleton repeats from one author before the template component maxes out. Must be at least 1 (validated at startup — used as a divisor).
+- **`BOT_FILTER_NOWPLAYING_REPEAT_THRESHOLD`** (default `3`) — `now playing on <station>` shape matches from one `canonical_account_id` in the template-repeat window before `score_bot` forces `is_bot`; see Now-playing override above. Must be at least 1 (validated at startup — used as a divisor).
 - **`BOT_FILTER_VELOCITY_WEIGHT`** / **`BOT_FILTER_SELF_DUP_WEIGHT`** / **`BOT_FILTER_LEXICAL_WEIGHT`** / **`BOT_FILTER_TEMPLATE_WEIGHT`** (default `0.30` / `0.25` / `0.20` / `0.25`) — how the four components combine into `bot_score`.
 - **`BOT_FILTER_BOT_SCORE_THRESHOLD`** (default `0.5`) — the flag-as-bot cutoff; see Scoring above.
 

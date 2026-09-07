@@ -328,6 +328,18 @@ See the [Ranking](Ranking#aggregator-instance-demotion) page for the full reason
 
 The `base_score` multiplier applied to a post whose Mastodon home instance is on the `aggregator_instances` table (Flipboard's federating "magazine" accounts and similar syndicated-headline services). Down-weighted, not excluded. Validated `0 < x ≤ 1` at startup. Deliberately harder than the two multipliers above — an aggregator repost carries no original commentary at all. The instance list itself is moderator-curated in the DB (see [`doc/MODERATION.md`](https://github.com/goodgorithm/goodgorithm/blob/main/doc/MODERATION.md)), not an env var.
 
+## Now-playing devaluation
+
+See the [Ranking](Ranking#now-playing-devaluation) page for the full reasoning, and the [Bot Filter](Bot-Filter#now-playing-override) page for the `is_bot` override that handles the repeating case upstream of this.
+
+### `NOWPLAYING_DEMOTE_MULTIPLIER` (optional, default `0.3`)
+
+The `base_score` multiplier applied to a structured "now playing on `<station>`" radio/stream post — matched by `bot_filter.nowplaying_shape`, never a bare `#nowplaying` tag or a person naming a track they like — that the bot filter's repeat count didn't already exclude. Down-weighted, not excluded. Validated `0 < x ≤ 1` at startup.
+
+### `BOT_FILTER_NOWPLAYING_REPEAT_THRESHOLD` (optional, default `3`)
+
+How many "now playing on `<station>`" shape matches one `canonical_account_id` can post in the template-repeat window before `score_bot` forces `is_bot`. Listed here too because it's the paired knob — the exclude side of the same detector `NOWPLAYING_DEMOTE_MULTIPLIER` handles the devalue side of. Must be at least 1 (validated at startup — used as a divisor). See [Bot Filter](Bot-Filter#parameters).
+
 ## Data retention
 
 ### `RETENTION_HOURS` (optional, default `24`)

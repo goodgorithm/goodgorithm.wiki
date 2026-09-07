@@ -4,7 +4,7 @@ How the eligible pool gets turned into an ordered `rank_score` every cycle. See 
 
 ## Base score, eligibility, and the ranking window
 
-`compute_base_score` is pure content-derived multiplication — `positivity(sentiment) × topicality × recency_decay × context_penalty × link_share_penalty × aggregator_penalty` — computed for every fetched post unconditionally in `run_cycle`, not just the ones that end up ranked. `context_penalty` (`context_dependency.py`), `link_share_penalty` (`link_share.py`) and `aggregator_penalty` (`aggregator_demote.py`) are all sub-`1.0` devalue multipliers a post either earns or doesn't; all are `1.0` for the large majority of posts, and they stack. Each is computed once in `run_cycle` and persisted on `processed_posts`, then read straight back by `refresh_rankings` — it re-ranks off the stored columns and never revisits `raw_json`.
+`compute_base_score` is pure content-derived multiplication — `positivity(sentiment) × topicality × recency_decay × context_penalty × link_share_penalty × aggregator_penalty × nowplaying_penalty` — computed for every fetched post unconditionally in `run_cycle`, not just the ones that end up ranked. `context_penalty` (`context_dependency.py`), `link_share_penalty` (`link_share.py`), `aggregator_penalty` (`aggregator_demote.py`) and `nowplaying_penalty` (`nowplaying_demote.py`) are all sub-`1.0` devalue multipliers a post either earns or doesn't; all are `1.0` for the large majority of posts, and they stack. Each is computed once in `run_cycle` and persisted on `processed_posts`, then read straight back by `refresh_rankings` — it re-ranks off the stored columns and never revisits `raw_json`.
 
 `recency_decay` is a standard exponential half-life: `0.5 ** (age_hours / RANKING_HALF_LIFE_HOURS)`. Because `compute_base_score` runs on arbitrarily old posts (backlog/boosted ingestion can surface content genuinely months old), the decayed value can underflow Postgres's `REAL` (float4) column — still a valid nonzero Python float, but too small for `REAL` to store, raising `NumericValueOutOfRange` on write. `MIN_DECAY` (`1e-30`, comfortably above float4's ~1.4e-45 underflow floor) snaps anything below it to exactly `0.0` instead — both safely representable and the semantically correct value for "no recency weight left." This is a correctness-tied implementation constant, not an operator tunable, so it's deliberately not an env var.
 
@@ -25,6 +25,12 @@ Some Mastodon accounts are automated aggregators — Flipboard's federating "mag
 `aggregator_demote.py` handles this directly: if a post's Mastodon home instance (via `bot_filter.canonical_account_id`, so a bare local `acct` still resolves to a real host) is on the `aggregator_instances` DB table, `base_score` is multiplied by `AGGREGATOR_DEMOTE_MULTIPLIER` (default `0.3` — harder than the two multipliers above, since an aggregator repost has no original take at all). It's a demote, not an exclude: Flipboard isn't off-mission, and some reshares are worth seeing, so a listed instance's posts stay in the feed, just well down it. The list is a *separate* table from `suppressed_domains` precisely because a `suppressed_domains` entry hard-deletes — see [Content Policy](Content-policy#source-diversity) and [`doc/MODERATION.md`](https://github.com/goodgorithm/goodgorithm/blob/main/doc/MODERATION.md) for how a moderator decides what belongs on it. Bluesky has no per-instance federation, so a Bluesky post is never affected.
 
 Like `link_share.classify`, this runs in `run_cycle`'s scoring loop and can only devalue.
+
+## Now-playing devaluation
+
+"Now playing on `<station>`" radio and stream posts — one fixed opener, a rotating track/artist/hashtag tail — score well on the station's enthusiastic boilerplate and clear the topicality floor, and they're heavily concentrated on a small set of automated accounts. Most are handled upstream: the [Bot Filter](Bot-Filter)'s now-playing override excludes any account that repeats the shape past its threshold, and MMR's author-similarity term buries the 2nd…Nth post from a station within a cycle. `nowplaying_demote.py` covers the residual — a station's first post of a cycle (before the bot filter's repeat count crosses), and a low-volume station that never crosses it at all.
+
+`nowplaying_demote.classify` is gated purely on `bot_filter.nowplaying_shape` — the structured `now playing on <station>` / `#nowplaying on <station>` / `live now on <station>` / BBC-broadcast / `Artist: … Title: … Station: …` forms, never a bare `#nowplaying` tag or a person naming a track they like. On a match, `base_score` is multiplied by `NOWPLAYING_DEMOTE_MULTIPLIER` (default `0.3`, same as `AGGREGATOR_DEMOTE_MULTIPLIER` — no original content either). It composes with the bot filter: a repeating station is already `is_bot` and never ranked, so this only bites on the shape that survives. Like the two multipliers above it runs in `run_cycle`'s scoring loop and can only devalue.
 
 ## MMR, briefly
 
@@ -68,6 +74,7 @@ Textbook greedy MMR recomputes, for every remaining candidate on every round, it
 - **`LINK_SHARE_DEVALUE_MULTIPLIER`** (default `0.4`) — the `base_score` multiplier for a bare link-share (see the section above). Validated `0 < x ≤ 1` at startup.
 - **`LINK_SHARE_MAX_ORIGINAL_CHARS`** (default `200`) — the ceiling on a post's own stripped text length for it to still count as a bare link-share.
 - **`AGGREGATOR_DEMOTE_MULTIPLIER`** (default `0.3`) — the `base_score` multiplier for a post from an `aggregator_instances`-listed Mastodon home instance (see the section above). Validated `0 < x ≤ 1` at startup.
+- **`NOWPLAYING_DEMOTE_MULTIPLIER`** (default `0.3`) — the `base_score` multiplier for a structured "now playing on `<station>`" post the bot filter didn't already exclude (see the section above). Validated `0 < x ≤ 1` at startup.
 
 ## How this evolves
 
