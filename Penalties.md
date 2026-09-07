@@ -1,0 +1,72 @@
+# Penalties
+
+The `base_score` devalue layer: `pipeline_stages/penalties.py` is one registry that runs
+every content-derived penalty on a post and returns their combined multiplier.
+
+```
+base_score = positivity(sentiment) × topicality × recency_decay × penalty_multiplier
+```
+
+`penalty_multiplier` is the product of every registered penalty's own multiplier (`1.0`
+means that penalty didn't apply). `compute_base_score` and `refresh_rankings` read only
+`penalty_multiplier`; the per-penalty breakdown is persisted verbatim as
+`processed_posts.penalty_detail` (JSONB) for auditing, e.g.
+`{"context": 0.4, "link_share": 1.0, "aggregator": 1.0, "shape": 0.3, "shape_name": "nowplaying"}`.
+
+Every factor is content-derived — post text, link card, home instance, reply structure —
+never an engagement signal. See the [no-engagement-signals constraint](https://github.com/goodgorithm/goodgorithm/blob/main/CLAUDE.md).
+
+## The registry
+
+`penalties.py` **composes** the existing stage modules, it doesn't absorb them. Each entry
+in `PENALTIES` is a `Penalty(name, evaluate)` where `evaluate(PenaltyContext) -> (multiplier,
+extra_detail)` is a thin adapter:
+
+| name | module | multiplier | applies to |
+|---|---|---|---|
+| `context` | `context_dependency.py` (devalue half only) | `CONTEXT_DEPENDENCY_BLUESKY_DEVALUE_MULTIPLIER`, default `0.4` | a Bluesky reply to a different author |
+| `link_share` | `link_share.py` | `LINK_SHARE_DEVALUE_MULTIPLIER`, default `0.4` | a link card whose own text adds nothing beyond the card title |
+| `aggregator` | `aggregator_demote.py` | `AGGREGATOR_DEMOTE_MULTIPLIER`, default `0.3` | a Mastodon post whose home instance is on `aggregator_instances` |
+| `shape` | `post_shape.py` | the matched shape's `devalue_multiplier` (`post_shapes` DB row or registry literal) | a post matching a registered structured-automated shape |
+
+`penalties.apply(ctx)` iterates the registry, multiplies the multipliers, and records each
+one (plus any extras, like `shape`'s `shape_name`) into `PenaltyResult.detail`.
+`PenaltyContext` is assembled once per post in `run_cycle` and carries `source`,
+`author_id`, `raw_json`, `text`, the filter loop's already-computed
+`context_dependency.classify` result, and the moderation lists (`aggregator_instances`,
+`post_shapes` config).
+
+## Adding a penalty
+
+One `PENALTIES` entry plus its evaluator and a true/false-positive fixture set. Nothing in
+`ranking.py` / `pipeline.py` / `db.py` changes — they only ever see the single
+`penalty_multiplier` — and the new penalty shows up in `penalty_detail` automatically.
+Keep the mechanism in code (a curated domain list or an instance list can live in a
+moderator-editable DB table, but regex/pattern logic stays in code — `processing/` is one
+long-lived loop with no `re` timeout).
+
+## Per-penalty detail
+
+- **`context`** — see [Context and Link-Share](Context-and-Link-Share#context_dependencypy).
+  Its *exclude* action (a Mastodon reply / quote-inline) still runs in `run_cycle`'s filter
+  loop and deletes the post; only its *devalue* action (a Bluesky reply to a different
+  author) feeds the box.
+- **`link_share`** — see [Context and Link-Share](Context-and-Link-Share#link_sharepy). A
+  link card is present and the post's own text (URLs and hashtags stripped) is empty or a
+  substring of the card title; `LINK_SHARE_MAX_ORIGINAL_CHARS` (default `200`) caps how much
+  of its own text a post can carry and still count as bare.
+- **`aggregator`** — the post's Mastodon home instance (via
+  `bot_filter.canonical_account_id`) is on the moderator-curated `aggregator_instances`
+  table. Mastodon-only; Bluesky has no per-instance federation. A *demote*, not an exclude
+  — a separate table from `suppressed_domains` precisely because that one hard-deletes. See
+  [`doc/MODERATION.md`](https://github.com/goodgorithm/goodgorithm/blob/main/doc/MODERATION.md).
+- **`shape`** — `post_shape.py`'s registry of structured-automated patterns (`nowplaying`
+  radio bots first). The `post_shapes` DB table carries per-shape knobs (`enabled` /
+  `devalue_multiplier` / `repeat_threshold`); the regexes stay in code. Composes with the
+  [Bot Filter](Bot-Filter#post-shape-override)'s repeat-gated `is_bot` override, which reads
+  the same registry.
+
+## How this evolves
+
+This page describes `penalties.py` as it actually reads today. If it and the code disagree,
+trust the code, and tell us.

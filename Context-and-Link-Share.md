@@ -1,6 +1,13 @@
 # Context and link-share
 
-Two of the `base_score` devalue-multiplier sources: `context_dependency.py` (a post whose meaning depends on unstated context — a reply, a quote-inline) and `link_share.py` (a "bare link-share" that adds nothing beyond its link card's title). The other two — `aggregator_demote.py` and `post_shape.py` — are covered on the [Ranking](Ranking) page. All four are content-derived, never engagement-derived; all feed `compute_base_score` alongside positivity/topicality/recency. This page covers the *mechanism* of the first two; implementation lives in `processing/src/pipeline_stages/context_dependency.py` and `link_share.py`.
+The `context` and `link_share` entries of the `base_score` [penalty box](Penalties):
+`context_dependency.py` (a post whose meaning depends on unstated context — a reply, a
+quote-inline) and `link_share.py` (a "bare link-share" that adds nothing beyond its link
+card's title). `penalties.py` composes these alongside `aggregator_demote.py` and
+`post_shape.py` (covered on the [Ranking](Ranking) page) into one `penalty_multiplier`. All
+are content-derived, never engagement-derived. This page covers the *mechanism* of the
+first two; implementation lives in `processing/src/pipeline_stages/context_dependency.py`
+and `link_share.py`.
 
 ## `context_dependency.py`
 

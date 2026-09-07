@@ -4,13 +4,22 @@ How the eligible pool gets turned into an ordered `rank_score` every cycle. See 
 
 ## Base score, eligibility, and the ranking window
 
-`compute_base_score` is pure content-derived multiplication — `positivity(sentiment) × topicality × recency_decay × context_penalty × link_share_penalty × aggregator_penalty × shape_penalty` — computed for every fetched post unconditionally in `run_cycle`, not just the ones that end up ranked. `context_penalty` (`context_dependency.py`), `link_share_penalty` (`link_share.py`), `aggregator_penalty` (`aggregator_demote.py`) and `shape_penalty` (`post_shape.py`) are all sub-`1.0` devalue multipliers a post either earns or doesn't; all are `1.0` for the large majority of posts, and they stack. Each is computed once in `run_cycle` and persisted on `processed_posts` (`shape_penalty` alongside `shape_name`, which records the matched shape), then read straight back by `refresh_rankings` — it re-ranks off the stored columns and never revisits `raw_json`.
+`compute_base_score` is pure content-derived multiplication — `positivity(sentiment) × topicality × recency_decay × penalty_multiplier` — computed for every fetched post unconditionally in `run_cycle`, not just the ones that end up ranked. `penalty_multiplier` is the product of every content-derived devalue penalty (context-dependency, bare link-share, aggregator instance, post shape, …), `1.0` for the large majority of posts; the [Penalties](Penalties) page covers the box. It's computed once in `run_cycle` and persisted on `processed_posts.penalty_multiplier` (with the per-penalty breakdown in `penalty_detail` JSONB), then read straight back by `refresh_rankings` — it re-ranks off the stored column and never revisits `raw_json`.
 
 `recency_decay` is a standard exponential half-life: `0.5 ** (age_hours / RANKING_HALF_LIFE_HOURS)`. Because `compute_base_score` runs on arbitrarily old posts (backlog/boosted ingestion can surface content genuinely months old), the decayed value can underflow Postgres's `REAL` (float4) column — still a valid nonzero Python float, but too small for `REAL` to store, raising `NumericValueOutOfRange` on write. `MIN_DECAY` (`1e-30`, comfortably above float4's ~1.4e-45 underflow floor) snaps anything below it to exactly `0.0` instead — both safely representable and the semantically correct value for "no recency weight left." This is a correctness-tied implementation constant, not an operator tunable, so it's deliberately not an env var.
 
 `rank_posts` only ever ranks a *subset* of scored posts: `filter_eligible` first drops bot-flagged, non-canonical (dedup loser), and below-threshold-sentiment posts, then a time window (`RANKING_MMR_WINDOW_HOURS`) drops anything too old. See `CLAUDE.md`'s Data retention section for why the window is left at 72h even though 24h data retention effectively caps it tighter today — don't "fix" that mismatch without reading that section first.
 
-## Bare link-share devaluation
+## Devalue penalties
+
+`pipeline_stages/penalties.py` is one registry that runs every penalty below and returns
+their product as `penalty_multiplier`. The three sections here are the mechanics of the
+individual penalties; the [Penalties](Penalties) page covers the box itself
+(`PenaltyContext`, `penalty_detail`, how to add one). All of them run in `run_cycle`'s
+per-post scoring loop and can only devalue — `context_dependency`'s *exclude* action is the
+exception and runs earlier, in the filter loop.
+
+### Bare link-share devaluation
 
 A "bare link-share" is a post carrying a link card whose own text adds nothing beyond the card's own title — a WordPress/Buffer/dlvr.it/RSS auto-crosspost, or a manual "here's a link" with no take of its own. On `?category=all` these dominate the feed. They're low-value there but not *bad* (some are genuine must-read reshares), so `link_share.py` produces a `base_score` devalue multiplier (`LINK_SHARE_DEVALUE_MULTIPLIER`, default `0.4`), not a hard exclude the way `content_filter.py` / `context_dependency.py` do.
 
@@ -18,7 +27,7 @@ There is no structural marker to key off — Mastodon's `card.type` is `"link"` 
 
 `link_share.classify` runs in `run_cycle`'s scoring loop, not the earlier filter loop where `context_dependency` runs — it can only ever devalue, never exclude, so there's nothing for it to do before dedup/bot/topicality.
 
-## Aggregator-instance demotion
+### Aggregator-instance demotion
 
 Some Mastodon accounts are automated aggregators — Flipboard's federating "magazine" accounts are the clearest case: a curated headline, a single `utm_source=flipboard` link, a `"Posted into <magazine>"` footer, no commentary. The headline language scores well on sentiment and clears the topicality floor, so one such service can take a large share of the ranked feed (Flipboard alone can reach roughly a third of ranked Mastodon content). `link_share.py` mostly misses them — the receiving instance often generates no link card at all, and the footer defeats the substring test even when it does.
 
@@ -26,11 +35,11 @@ Some Mastodon accounts are automated aggregators — Flipboard's federating "mag
 
 Like `link_share.classify`, this runs in `run_cycle`'s scoring loop and can only devalue.
 
-## Post-shape devaluation
+### Post-shape devaluation
 
 `post_shape.py` is a registry of structured, largely-automated post patterns — "now playing on `<station>`" radio/stream bots are the first entry; flight-tracker bots, affiliate/counterfeit spam and campaign-donation keyword posts are the same kind of gap (see [Content Policy](Content-policy)). Each `PostShape` bundles a `match(text)` returning a stable per-entity grouping key or `None`, a `devalue_multiplier`, and an optional `repeat_threshold`. Adding a shape is one registry entry plus its true/false-positive fixture corpus.
 
-`post_shape.classify(text, shape_config)` returns the first shape a post matches, with its effective knobs: a `post_shapes` DB row (`enabled` / `devalue_multiplier` / `repeat_threshold`, loaded via `db.fetch_moderation_lists()`'s cache) overrides the registry literals, and a disabled shape is skipped. `run_cycle` multiplies `base_score` by the matched shape's `devalue_multiplier` (`1.0` if nothing matched) and stores it as `shape_penalty` with `shape_name` beside it. It composes with the [Bot Filter](Bot-Filter#post-shape-override)'s repeat-gated `is_bot` override, which reads the same registry: a repeating station is already `is_bot` and never ranked, so this devalue only bites on the shape that survives (a station's first post of a cycle, a low-volume station). Like the other three multipliers it runs in `run_cycle`'s scoring loop and can only devalue.
+`post_shape.classify(text, shape_config)` returns the first shape a post matches, with its effective knobs: a `post_shapes` DB row (`enabled` / `devalue_multiplier` / `repeat_threshold`, loaded via `db.fetch_moderation_lists()`'s cache) overrides the registry literals, and a disabled shape is skipped. The `penalties.py` box folds the matched shape's `devalue_multiplier` (`1.0` if nothing matched) into `penalty_multiplier`, recording it as `penalty_detail.shape` with `penalty_detail.shape_name` beside it. It composes with the [Bot Filter](Bot-Filter#post-shape-override)'s repeat-gated `is_bot` override, which reads the same registry: a repeating station is already `is_bot` and never ranked, so this devalue only bites on the shape that survives (a station's first post of a cycle, a low-volume station).
 
 The regex patterns and key extraction stay in `post_shape.py`'s code, never the DB — `processing/` is one long-lived loop with no regex timeout, so a DB-sourced catastrophic-backtracking pattern would hang the whole pipeline. The `nowplaying` shape matches `now playing on <station>` / `#nowplaying on <station>` / `live now on <station>` / the link-free `BBC Radio N … Now Playing …` shape / the `Artist: … Title: … Station: …` federated-bot block, never a bare `#nowplaying` tag or a person naming a track; its registry defaults are `devalue_multiplier` `0.3` and `repeat_threshold` `3`.
 

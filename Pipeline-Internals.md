@@ -12,7 +12,7 @@ Feature-level policy reasoning — why a hashtag gets excluded, why a language g
 - [Deduplication](Deduplication) — MinHash, LSH banding, Jaccard confirmation, the URL-gated near-dup tier.
 - [Bot Filter](Bot-Filter) — the four bot/spam signals and their Redis state.
 - [Topicality](Topicality) — TF-IDF salience + entity-burst detection.
-- [Context and Link-Share](Context-and-Link-Share) — `context_dependency.py` and `link_share.py`, two of the `base_score` devalue multipliers (`aggregator_demote.py` and `post_shape.py` are the other two, covered on the [Ranking](Ranking) page).
+- [Penalties](Penalties) — `penalties.py`, the one registry that runs every `base_score` devalue penalty (`context_dependency.py`, `link_share.py`, `aggregator_demote.py`, `post_shape.py`) and returns their product as `penalty_multiplier`. Per-penalty mechanics: [Context and Link-Share](Context-and-Link-Share) and the [Ranking](Ranking) page.
 - [Sentiment](Sentiment) — the trained CNN, the VADER fallback, the ONNX I/O contract.
 - [Categorization](Categorization) — the trained classifier and its keyword fallback.
 - [Bluesky AppView Resolvers](Bluesky-AppView-Resolvers) — `quote_resolver.py`, `moderation_recheck.py`, `author_resolver.py` (shared batched-`getPosts` shape).
@@ -85,7 +85,7 @@ Both follow the same shape: build a `{post_id: url_or_uri}` map first, collect t
 
 #### 5. Per-post scoring loop
 
-For each surviving post: bot score, sentiment score, and `base_score` (`positivity × topicality × recency_decay × context_penalty × link_share_penalty × aggregator_penalty × shape_penalty` — see the [Algorithm](Algorithm) page's Base score section) get computed, plus category. Category is deliberately kept outside `RankablePost`/`ranking.py` — a post-hoc filter on the existing score, not a ranking input (see `CLAUDE.md`'s Category taxonomy section). The resolved quote/thumbnail content from step 4 joins the row here too.
+For each surviving post: bot score, sentiment score, and `base_score` (`positivity × topicality × recency_decay × penalty_multiplier`, where `penalty_multiplier` is `penalties.apply()`'s combined devalue product — see the [Penalties](Penalties) page) get computed, plus category. Category is deliberately kept outside `RankablePost`/`ranking.py` — a post-hoc filter on the existing score, not a ranking input (see `CLAUDE.md`'s Category taxonomy section). The resolved quote/thumbnail content from step 4 joins the row here too.
 
 #### 6. Upsert and return
 

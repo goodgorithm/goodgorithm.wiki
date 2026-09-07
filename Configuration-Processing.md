@@ -300,35 +300,37 @@ How many redirect hops `_fetch_html` will follow — each hop is re-validated ag
 
 How much of a page's body is read looking for `og:image`/`twitter:image` meta tags.
 
-## Context dependency
+## Penalties
 
-See the [Context and Link-Share](Context-and-Link-Share#context_dependencypy) page's `context_dependency.py` section for the full per-platform policy reasoning.
+The four env vars below tune three of the `base_score` devalue penalties `pipeline_stages/penalties.py` composes into `penalty_multiplier` (the fourth, post-shape, has no env vars — its knobs are the `post_shapes` DB table). See the [Penalties](Penalties) page for the box.
 
 ### `CONTEXT_DEPENDENCY_BLUESKY_DEVALUE_MULTIPLIER` (optional, default `0.4`)
 
 The `base_score` multiplier applied to a Bluesky reply to a different author, instead of excluding it outright the way Mastodon's equivalent context-dependent posts are.
 
-## Bare link-share devaluation
+The `base_score` multiplier applied to a Bluesky reply to a different author, instead of excluding it outright the way Mastodon's equivalent context-dependent posts are.
+
+### Bare link-share devaluation
 
 See the [Context and Link-Share](Context-and-Link-Share#link_sharepy) page's `link_share.py` section and the [Ranking](Ranking#bare-link-share-devaluation) page for the full reasoning.
 
-### `LINK_SHARE_DEVALUE_MULTIPLIER` (optional, default `0.4`)
+#### `LINK_SHARE_DEVALUE_MULTIPLIER` (optional, default `0.4`)
 
 The `base_score` multiplier applied to a "bare link-share" — a post whose own text (URLs and hashtags stripped) is empty or a verbatim substring of its link card's title. Down-weighted, not excluded. Validated `0 < x ≤ 1` at startup.
 
-### `LINK_SHARE_MAX_ORIGINAL_CHARS` (optional, default `200`)
+#### `LINK_SHARE_MAX_ORIGINAL_CHARS` (optional, default `200`)
 
 The ceiling on a post's own stripped text length for it to still count as a bare link-share — above this many characters the post has a take of its own and is never devalued, whatever the substring check says.
 
-## Aggregator-instance demotion
+### Aggregator-instance demotion
 
 See the [Ranking](Ranking#aggregator-instance-demotion) page for the full reasoning.
 
-### `AGGREGATOR_DEMOTE_MULTIPLIER` (optional, default `0.3`)
+#### `AGGREGATOR_DEMOTE_MULTIPLIER` (optional, default `0.3`)
 
 The `base_score` multiplier applied to a post whose Mastodon home instance is on the `aggregator_instances` table (Flipboard's federating "magazine" accounts and similar syndicated-headline services). Down-weighted, not excluded. Validated `0 < x ≤ 1` at startup. Deliberately harder than the two multipliers above — an aggregator repost carries no original commentary at all. The instance list itself is moderator-curated in the DB (see [`doc/MODERATION.md`](https://github.com/goodgorithm/goodgorithm/blob/main/doc/MODERATION.md)), not an env var.
 
-## Post-shape devaluation
+### Post-shape devaluation
 
 See the [Ranking](Ranking#post-shape-devaluation) and [Bot Filter](Bot-Filter#post-shape-override) pages for the full reasoning.
 
