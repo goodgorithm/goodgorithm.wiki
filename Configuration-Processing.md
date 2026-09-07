@@ -320,7 +320,23 @@ The `base_score` multiplier applied to a "bare link-share" — a post whose own 
 
 #### `LINK_SHARE_MAX_ORIGINAL_CHARS` (optional, default `200`)
 
-The ceiling on a post's own stripped text length for it to still count as a bare link-share — above this many characters the post has a take of its own and is never devalued, whatever the substring check says.
+The ceiling on a post's own stripped text length for it to still count as a bare link-share — above this many characters the post has a take of its own and is never devalued, whatever the checks below say.
+
+#### `LINK_SHARE_TITLE_OVERLAP_RATIO` (optional, default `0.85`)
+
+Fuzzy fallback to the verbatim-substring check: the fraction of the author's own words (length > 2) that also appear in the card title. Catches a restated headline plus a trailing hashtag or emoji.
+
+#### `LINK_SHARE_THIN_CAPTION_CHARS` / `LINK_SHARE_HASHTAG_BAG_RATIO` (optional, default `35` / `0.3`)
+
+The card-independent trigger: a link is present, the author's own stripped words are at most `THIN_CAPTION_CHARS`, and hashtags over word count is at least `HASHTAG_BAG_RATIO`. Deliberately catches some genuine one-line hashtag-heavy human shares — the hashtag-bag gate keeps a plain "Happy birthday X! `<link>`" out.
+
+### Syndication-domain demotion
+
+See the [Ranking](Ranking#syndication-domain-demotion) page for the full reasoning.
+
+#### `SYNDICATION_DEMOTE_MULTIPLIER` (optional, default `0.3`)
+
+The `base_score` multiplier applied to a post (either platform) whose link host is on the `syndication_domains` table — dedicated RSS→social auto-posters and share-shorteners (`dlvr.it`, `ift.tt`, …). Down-weighted, not excluded. Validated `0 < x ≤ 1` at startup. The domain list is moderator-curated in the DB (see [`doc/MODERATION.md`](https://github.com/goodgorithm/goodgorithm/blob/main/doc/MODERATION.md)), not an env var.
 
 ### Aggregator-instance demotion
 
