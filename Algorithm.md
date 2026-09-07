@@ -65,7 +65,7 @@ Every post gets a single content-derived base score:
 base_score = positivity(sentiment) × topicality × recency_decay × penalty_multiplier
 ```
 
-`positivity` is the sentiment score floored at zero. `recency_decay` halves every 12 hours and is a pure function of post age. `penalty_multiplier` is the product of every content-derived devalue penalty, `1.0` for most posts: one down-weights a Bluesky reply to a different author, one a "bare link-share" whose own text adds nothing beyond its link card's title, one a post from a Mastodon aggregator instance that only syndicates automated headline reposts, one a post matching a registered "post shape" (a "now playing on `<station>`" radio bot, say) the bot filter didn't already exclude — see the wiki's Penalties page. There is no field anywhere in this computation that could carry a like, repost, or follower count, even accidentally.
+`positivity` is the sentiment score floored at zero. `recency_decay` halves every 12 hours and is a pure function of post age. `penalty_multiplier` is the product of every content-derived devalue penalty, `1.0` for most posts: one down-weights a Bluesky reply to a different author, one a "bare link-share" whose own text adds nothing beyond its link card's title, one a post from a Mastodon aggregator instance that only syndicates automated headline reposts, one a post matching a registered "post shape" (a "now playing on `<station>`" radio bot, say) the bot filter didn't already exclude — see the [Penalties](Penalties) page. There is no field anywhere in this computation that could carry a like, repost, or follower count, even accidentally.
 
 ## 8. Ranking (MMR)
 
