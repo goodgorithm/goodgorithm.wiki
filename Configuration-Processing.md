@@ -180,7 +180,7 @@ How often `purge_blocked_authors()` re-runs its DB-only sweep for already-ingest
 
 ### `MODERATION_LISTS_REFRESH_SECONDS` (optional, default `60`)
 
-How long `db.fetch_moderation_lists()`'s combined cache of `suppressed_terms`/`suppressed_domains`/`aggregator_instances` stays valid before the next `run_cycle()` call re-queries all three tables. Also read by `ingestion/`'s own separate `blocked_authors` cache. A moderator's edit still takes effect without a code change or restart, just within one cache window rather than the very next cycle.
+How long `db.fetch_moderation_lists()`'s combined cache of `suppressed_terms`/`suppressed_domains`/`aggregator_instances`/`post_shapes` stays valid before the next `run_cycle()` call re-queries all four tables. Also read by `ingestion/`'s own separate `blocked_authors` cache. A moderator's edit still takes effect without a code change or restart, just within one cache window rather than the very next cycle.
 
 ## Author resolution
 
@@ -328,17 +328,22 @@ See the [Ranking](Ranking#aggregator-instance-demotion) page for the full reason
 
 The `base_score` multiplier applied to a post whose Mastodon home instance is on the `aggregator_instances` table (Flipboard's federating "magazine" accounts and similar syndicated-headline services). Down-weighted, not excluded. Validated `0 < x ≤ 1` at startup. Deliberately harder than the two multipliers above — an aggregator repost carries no original commentary at all. The instance list itself is moderator-curated in the DB (see [`doc/MODERATION.md`](https://github.com/goodgorithm/goodgorithm/blob/main/doc/MODERATION.md)), not an env var.
 
-## Now-playing devaluation
+## Post-shape devaluation
 
-See the [Ranking](Ranking#now-playing-devaluation) page for the full reasoning, and the [Bot Filter](Bot-Filter#now-playing-override) page for the `is_bot` override that handles the repeating case upstream of this.
+See the [Ranking](Ranking#post-shape-devaluation) and [Bot Filter](Bot-Filter#post-shape-override) pages for the full reasoning.
 
-### `NOWPLAYING_DEMOTE_MULTIPLIER` (optional, default `0.3`)
+`post_shape.py` holds a code registry of structured automated post patterns ("now playing on `<station>`" radio bots first). The regex patterns and per-entity key extraction stay in code — `processing/` is one long-lived loop with no regex timeout, so a DB-sourced pattern would be an unmitigated ReDoS surface. There are **no env vars** for this stage.
 
-The `base_score` multiplier applied to a structured "now playing on `<station>`" radio/stream post — matched by `bot_filter.nowplaying_shape`, never a bare `#nowplaying` tag or a person naming a track they like — that the bot filter's repeat count didn't already exclude. Down-weighted, not excluded. Validated `0 < x ≤ 1` at startup.
+The per-shape knobs live in the **`post_shapes` DB table**, loaded via `db.fetch_moderation_lists()`'s cache like the other moderator-curated lists (edit by hand in the Supabase SQL editor — see [`doc/MODERATION.md`](https://github.com/goodgorithm/goodgorithm/blob/main/doc/MODERATION.md)):
 
-### `BOT_FILTER_NOWPLAYING_REPEAT_THRESHOLD` (optional, default `3`)
+| column | meaning |
+|---|---|
+| `name` | the `post_shape.py` shape slug this row configures (e.g. `nowplaying`) |
+| `enabled` | `false` disables the shape entirely — no devalue, no `is_bot` override |
+| `devalue_multiplier` | `base_score` multiplier on a match (`0 < x ≤ 1`); `1.0` = no devalue |
+| `repeat_threshold` | matches from one `canonical_account_id` in the template-repeat window before `score_bot` forces `is_bot`; `NULL` = devalue only, never override |
 
-How many "now playing on `<station>`" shape matches one `canonical_account_id` can post in the template-repeat window before `score_bot` forces `is_bot`. Listed here too because it's the paired knob — the exclude side of the same detector `NOWPLAYING_DEMOTE_MULTIPLIER` handles the devalue side of. Must be at least 1 (validated at startup — used as a divisor). See [Bot Filter](Bot-Filter#parameters).
+A shape with **no row** falls back to its registry literals (for `nowplaying`: `0.3` / `3`).
 
 ## Data retention
 

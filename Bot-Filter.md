@@ -24,11 +24,19 @@ Catches a fixed template wrapped around long variable content (e.g. "Now playing
 
 The window is 3 words / 2 words rather than a wider 4 / 3: a templated-radio-bot account rotating across several differently-branded "stations" can have its own emoji landing on word 4 and its own genre hashtag in the last 3 words, which under a wider window would split one account's repeat count across several skeletons instead of accumulating in one. The narrower window unifies all of an account's stations into a single skeleton.
 
-## Now-playing override
+## Post-shape override
 
-A "now playing on `<station>`" radio/stream post's individual spam signals are each weak — a station typically posts a few times an hour (well under the velocity threshold), each track is its own [Deduplication](Deduplication) cluster (no self-duplication), and the per-track hashtag tail fragments the generic template skeleton — so the weighted `bot_score` alone rarely reaches `0.5` even for a prolific station. But the *shape* is unmistakable and heavily concentrated on automated accounts.
+Some structured, largely-automated post patterns have individually weak spam signals but an unmistakable shape. A "now playing on `<station>`" radio/stream bot is the archetype: a station posts a few times an hour (well under the velocity threshold), each track is its own [Deduplication](Deduplication) cluster (no self-duplication), and the per-track hashtag tail fragments the generic template skeleton — so the weighted `bot_score` alone rarely reaches `0.5` even for a prolific station.
 
-`nowplaying_shape(text)` recognizes the structured forms — `now playing on <station>`, `#nowplaying on <station>`, `live now on <station>`, the link-free `BBC Radio N … Now Playing …` broadcast shape, and the `Artist: … Title: … Station: …` federated-bot block — and returns a per-station key, or `None` for a bare `#nowplaying` tag, a "tune in" / "streaming live" post, or a person naming a track they like. When it matches, `score_bot` feeds the key to `bump_template_repeat` under an `"np:"` namespace (so it can't collide with the generic skeleton) and, once one `canonical_account_id` reaches `BOT_FILTER_NOWPLAYING_REPEAT_THRESHOLD` matches in the window, forces `is_bot` regardless of the weighted score. `nowplaying_component` on `BotScore` records how far along that count a post is (`0.0` for any post the shape doesn't match). A singleton "now playing on …" from a real person can never reach the threshold. The [Ranking](Ranking) page's `nowplaying_demote.py` reuses the same `nowplaying_shape` detector to devalue — rather than exclude — the shape that stays under this count.
+`processing/src/pipeline_stages/post_shape.py` is a registry of these shapes (see the [Ranking](Ranking#post-shape-devaluation) page and `CLAUDE.md`). Each `PostShape` has a `match(text)` that returns a stable per-entity grouping key (a radio station, say) or `None`, a `devalue_multiplier`, and an optional `repeat_threshold`. `post_shape.classify` returns the first shape a post matches, with its effective knobs — a `post_shapes` DB row overrides the registry literals, and a disabled shape is skipped.
+
+When `score_bot` gets a match whose `repeat_threshold` is set, it feeds `f"shape:<name>:<key>"` to `bump_template_repeat` (the same Redis path as the generic skeleton, namespaced so it can't collide) and, once one `canonical_account_id` reaches `repeat_threshold` matches in the window, forces `is_bot` regardless of the weighted score. `shape_component` on `BotScore` records how far along that count a post is (`0.0` when nothing matched or the matched shape is devalue-only), and `shape_name` records which shape fired. A singleton "now playing on …" from a real person can never reach the threshold.
+
+The regex patterns and key extraction stay in `post_shape.py`'s code, never the DB — `processing/` is one long-lived loop with no regex timeout, so a DB-sourced catastrophic-backtracking pattern would hang the whole pipeline. The `post_shapes` table carries only the deploy-free knobs.
+
+### The `nowplaying` shape
+
+`_nowplaying_match` recognizes the structured forms — `now playing on <station>`, `#nowplaying on <station>`, `live now on <station>`, the link-free `BBC Radio N … Now Playing …` broadcast shape, and the `Artist: … Title: … Station: …` federated-bot block — and derives a per-station key (first few ASCII words of the station name). It returns `None` for a bare `#nowplaying` tag, a "tune in" / "streaming live" post, or a person naming a track they like. Registry defaults: `devalue_multiplier` `0.3`, `repeat_threshold` `3`.
 
 ## Redis state and TTLs
 
@@ -49,7 +57,7 @@ Each of `bump_velocity`/`check_and_record_self_duplicate`/`bump_template_repeat`
 
 ## Parameters
 
-All sixteen below are environment-configurable; the defaults are an empirically-validated configuration — **treat any change as unvalidated** until re-checked against real production data.
+All fifteen below are environment-configurable; the defaults are an empirically-validated configuration — **treat any change as unvalidated** until re-checked against real production data. (The post-shape override's knobs are not env vars — they live in the `post_shapes` DB table; see [Configuration: processing](Configuration-Processing#post-shape-devaluation).)
 
 - **`BOT_FILTER_VELOCITY_WINDOW_SECONDS`** (default `3600` = 1h) — the posting-velocity window.
 - **`BOT_FILTER_VELOCITY_THRESHOLD`** (default `15`) — posts/hour at which the velocity component maxes out. Must be at least 1 (validated at startup — it's used as a divisor).
@@ -58,7 +66,6 @@ All sixteen below are environment-configurable; the defaults are an empirically-
 - **`BOT_FILTER_TEMPLATE_PREFIX_WORDS`** / **`BOT_FILTER_TEMPLATE_SUFFIX_WORDS`** (default `3` / `2`) — the skeleton window; see Template repetition above.
 - **`BOT_FILTER_TEMPLATE_REPEAT_TTL_SECONDS`** (default `86400` = 24h) — the rolling TTL for template-repeat counters; see Redis state and TTLs above.
 - **`BOT_FILTER_TEMPLATE_REPEAT_THRESHOLD`** (default `5`) — same-skeleton repeats from one author before the template component maxes out. Must be at least 1 (validated at startup — used as a divisor).
-- **`BOT_FILTER_NOWPLAYING_REPEAT_THRESHOLD`** (default `3`) — `now playing on <station>` shape matches from one `canonical_account_id` in the template-repeat window before `score_bot` forces `is_bot`; see Now-playing override above. Must be at least 1 (validated at startup — used as a divisor).
 - **`BOT_FILTER_VELOCITY_WEIGHT`** / **`BOT_FILTER_SELF_DUP_WEIGHT`** / **`BOT_FILTER_LEXICAL_WEIGHT`** / **`BOT_FILTER_TEMPLATE_WEIGHT`** (default `0.30` / `0.25` / `0.20` / `0.25`) — how the four components combine into `bot_score`.
 - **`BOT_FILTER_BOT_SCORE_THRESHOLD`** (default `0.5`) — the flag-as-bot cutoff; see Scoring above.
 
