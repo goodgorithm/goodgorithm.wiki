@@ -38,6 +38,10 @@ The regex patterns and key extraction stay in `post_shape.py`'s code, never the 
 
 `_nowplaying_match` recognizes the structured forms — `now playing on <station>`, `#nowplaying on <station>`, `live now on <station>`, the link-free `BBC Radio N … Now Playing …` broadcast shape, and the `Artist: … Title: … Station: …` federated-bot block — and derives a per-station key (first few ASCII words of the station name). It returns `None` for a bare `#nowplaying` tag, a "tune in" / "streaming live" post, or a person naming a track they like. Registry defaults: `devalue_multiplier` `0.3`, `repeat_threshold` `3`.
 
+### The `promo` shape
+
+`_promo_match` recognizes prose-heavy marketing by its templated phrasing, grouped into sub-shapes — `readmore` (content-farm "read the full post/article here"), `vote` ("featured on Awesome Indie … Upvote it →"), `referral` ("apply using my link", "use my code X", gated "welcome bonus"), `asset` (game / audio asset-store listings), `listicle` ("N &lt;plural&gt; …", "&lt;thing&gt; Review &lt;year&gt;"), `b2b` ("ready to modernize …", `#digitalhealth`-style hashtags). The sub-shape name is the grouping key, so `repeat_threshold` counts *the same* sub-shape from one `canonical_account_id` — a content-farm account posting `readmore` six times is flagged; an account posting six different promo sub-shapes is not. Registry defaults: `devalue_multiplier` `0.35`, `repeat_threshold` `6`.
+
 ## Redis state and TTLs
 
 All three pieces of state — velocity, self-duplication cluster membership, template-repeat counts — are ephemeral, TTL'd Redis keys; Postgres holds the durable `is_bot`/`bot_score` result. Two different TTL *shapes* are deliberately in play, not one:

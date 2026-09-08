@@ -350,18 +350,18 @@ The `base_score` multiplier applied to a post whose Mastodon home instance is on
 
 See the [Ranking](Ranking#post-shape-devaluation) and [Bot Filter](Bot-Filter#post-shape-override) pages for the full reasoning.
 
-`post_shape.py` holds a code registry of structured automated post patterns ("now playing on `<station>`" radio bots first). The regex patterns and per-entity key extraction stay in code — `processing/` is one long-lived loop with no regex timeout, so a DB-sourced pattern would be an unmitigated ReDoS surface. There are **no env vars** for this stage.
+`post_shape.py` holds a code registry of structured automated post patterns: `nowplaying` ("now playing on `<station>`" radio bots) and `promo` (prose-heavy marketing — content-farm / directory-CTA / referral / asset-store / listicle / B2B phrasing). The regex patterns and per-entity key extraction stay in code — `processing/` is one long-lived loop with no regex timeout, so a DB-sourced pattern would be an unmitigated ReDoS surface. There are **no env vars** for this stage.
 
 The per-shape knobs live in the **`post_shapes` DB table**, loaded via `db.fetch_moderation_lists()`'s cache like the other moderator-curated lists (edit by hand in the Supabase SQL editor — see [`doc/MODERATION.md`](https://github.com/goodgorithm/goodgorithm/blob/main/doc/MODERATION.md)):
 
 | column | meaning |
 |---|---|
-| `name` | the `post_shape.py` shape slug this row configures (e.g. `nowplaying`) |
+| `name` | the `post_shape.py` shape slug this row configures (`nowplaying`, `promo`) |
 | `enabled` | `false` disables the shape entirely — no devalue, no `is_bot` override |
 | `devalue_multiplier` | `base_score` multiplier on a match (`0 < x ≤ 1`); `1.0` = no devalue |
 | `repeat_threshold` | matches from one `canonical_account_id` in the template-repeat window before `score_bot` forces `is_bot`; `NULL` = devalue only, never override |
 
-A shape with **no row** falls back to its registry literals (for `nowplaying`: `0.3` / `3`).
+A shape with **no row** falls back to its registry literals (`nowplaying`: `0.3` / `3`; `promo`: `0.35` / `6`).
 
 ## Data retention
 

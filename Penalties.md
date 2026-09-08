@@ -71,9 +71,11 @@ long-lived loop with no `re` timeout).
   table. Mastodon-only; Bluesky has no per-instance federation. A *demote*, not an exclude
   — a separate table from `suppressed_domains` precisely because that one hard-deletes. See
   [`doc/MODERATION.md`](https://github.com/goodgorithm/goodgorithm/blob/main/doc/MODERATION.md).
-- **`shape`** — `post_shape.py`'s registry of structured-automated patterns (`nowplaying`
-  radio bots first). The `post_shapes` DB table carries per-shape knobs (`enabled` /
-  `devalue_multiplier` / `repeat_threshold`); the regexes stay in code. Composes with the
+- **`shape`** — `post_shape.py`'s registry of structured-automated patterns: `nowplaying`
+  radio bots, and `promo` (prose-heavy marketing — content-farm reposts, directory-submission
+  CTAs, affiliate/referral, asset-store listings, SEO listicles, B2B pitch). The
+  `post_shapes` DB table carries per-shape knobs (`enabled` / `devalue_multiplier` /
+  `repeat_threshold`); the regexes stay in code. Composes with the
   [Bot Filter](Bot-Filter#post-shape-override)'s repeat-gated `is_bot` override, which reads
   the same registry.
 
