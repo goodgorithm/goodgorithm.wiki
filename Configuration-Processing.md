@@ -100,9 +100,9 @@ The master switch. Truthy values: `1`, `true`, `yes` (case-insensitive). Off in 
 
 Cloudflare R2 credentials for the `goodgorithm-corpus` bucket — a separate access key and bucket from the `R2_*` set above. `R2_CORPUS_ACCOUNT_ID` is the same value as `R2_ACCOUNT_ID` (one Cloudflare account); the vars are kept parallel so each store's config check is "all four of mine present."
 
-### `EXPORT_CORPUS_INTERVAL_SECONDS` (optional, default `300`) / `EXPORT_CORPUS_BATCH_SIZE` (optional, default `2000`)
+### `EXPORT_CORPUS_INTERVAL_SECONDS` (optional, default `300`) / `EXPORT_CORPUS_BATCH_SIZE` (optional, default `3000`)
 
-How often the export sweep runs and how many pending rows it takes per run. `2000` per 5 min clears the steady-state inflow (~170 canonical posts/min) with wide margin, and drains a backlog well within the retention window.
+How often the export sweep runs and how many pending rows it takes per run. The sweep keeps near-duplicates now (not just canonical), so the inflow is ~1.4× what it was; `3000` per 5 min (~36k/hr) clears the steady-state rate (~17k/hr, spikes to ~22k) with margin and drains a backlog well within the retention window.
 
 ### `EXPORT_CORPUS_MIN_AGE_HOURS` (optional, default `6`)
 
