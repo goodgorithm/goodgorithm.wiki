@@ -27,6 +27,8 @@ Bluesky's moderation labels can also arrive *after* a post has already been show
 
 Two independent mechanisms watch for this, on purpose — a single one isn't enough on its own, since either could miss a post the other would catch. A real-time listener reacts to the moderation service's label the moment it arrives; a second, slower sweep independently re-checks recently-processed posts a bit later, as a backstop in case the real-time path misses one for any reason. Neither depends on the other to work.
 
+A post can also simply *disappear* from Bluesky after we've shown it — the author deletes it, an embedded post gets detached, or the whole account is taken down, suspended, or deleted. None of those produce a moderation label, so they need their own check: the same real-time-plus-backstop pairing watches for it. The real-time listener acts on Bluesky's own delete and account-status events as they arrive; a rolling sweep re-checks each currently-shown post against Bluesky's public API over its whole time in the feed, and removes any whose source post has since vanished. The point is the same as the label case — shrink the window in which a feed card links to something that's gone.
+
 Quoted posts get the same scrutiny as original posts, independently. A post you see quoting another post has had the quoted content run through the same checks — a quote doesn't inherit a pass just because the post quoting it passed.
 
 ### Spam, bots, and promotional content

@@ -1,10 +1,11 @@
 # Bluesky AppView resolvers
 
-Three pipeline stages that call Bluesky's public, unauthenticated AppView (`app.bsky.feed.getPosts`) to fill in data Jetstream's firehose doesn't carry: `quote_resolver.py` (a quoted post's own text/author), `moderation_recheck.py` (a post's current moderation labels), and `author_resolver.py` (a post's own author name/avatar). All three share the same batched-`getPosts` shape — dedup the URIs, chunk into groups of `GET_POSTS_MAX_URIS` (25), isolate each batch's failures — and import `APPVIEW_BASE`/`GET_POSTS_MAX_URIS`/`APPVIEW_REQUEST_TIMEOUT_SECONDS` from `util/bluesky_appview.py`. This page covers the *mechanism*; implementation lives in `processing/src/pipeline_stages/quote_resolver.py`, `moderation_recheck.py`, and `author_resolver.py`.
+Four pipeline stages that call Bluesky's public, unauthenticated AppView (`app.bsky.feed.getPosts`) to fill in — or re-verify — data Jetstream's firehose doesn't carry: `quote_resolver.py` (a quoted post's own text/author), `moderation_recheck.py` (a post's current moderation labels), `author_resolver.py` (a post's own author name/avatar), and `existence_recheck.py` (whether the post still resolves at all). All four share the same batched-`getPosts` shape — dedup the URIs, chunk into groups of `GET_POSTS_MAX_URIS` (25), isolate each batch's failures — and import `APPVIEW_BASE`/`GET_POSTS_MAX_URIS`/`APPVIEW_REQUEST_TIMEOUT_SECONDS` from `util/bluesky_appview.py`. This page covers the *mechanism*; implementation lives in `processing/src/pipeline_stages/quote_resolver.py`, `moderation_recheck.py`, `author_resolver.py`, and `existence_recheck.py`.
 
 - [`quote_resolver.py`](#quote_resolverpy) — extracting the quote URI, batching/dedup/failure isolation, re-filtering the quoted post.
 - [`moderation_recheck.py`](#moderation_recheckpy) — post-level and profile-level label rechecks against the current AppView.
 - [`author_resolver.py`](#author_resolverpy) — why it's scoped to ranked posts, the mapping/storage, the `api/` boundary.
+- [`existence_recheck.py`](#existence_recheckpy) — rolling re-check that drops a post once its source is gone (delete, detach, account takedown).
 
 ## `quote_resolver.py`
 
@@ -65,6 +66,27 @@ The wire shape (`FeedPostAuthor { display_name, avatar_url }`) is source-agnosti
 - **`AUTHOR_RESOLVE_BATCH_SIZE`** (default `500`) — max candidates fetched per sweep.
 - **`APPVIEW_BASE`** / **`GET_POSTS_MAX_URIS`** / **`APPVIEW_REQUEST_TIMEOUT_SECONDS`** — shared with `quote_resolver.py`/`moderation_recheck.py`, from `util/bluesky_appview.py`. See that module's note above.
 
+## `existence_recheck.py`
+
+Deletes an already-ranked Bluesky post (`db.delete_raw_post`, which cascades to `processed_posts` via the `0003` FK) once its URI stops appearing in a *successful* `getPosts` response. One check covers three separate ways a post's source disappears — the author deleting it, the quoted/embedded post being detached, and the whole account being taken down / suspended / deleted — none of which emit a `com.atproto.label` event, so neither `ingestion/`'s `blueskyLabels.ts` nor `moderation_recheck.py` ever sees them. `check_existence` returns `"present"` / `"gone"` per post; a *failed* batch's posts are omitted and retried on the next sweep, the same contract as the other three modules. Reads only `postView.uri` — no engagement fields, same discipline as the rest of this page.
+
+### Rolling, not one-shot
+
+This is the one structural difference from `moderation_recheck.py` / `author_resolver.py`. Those stamp a done-once column (`moderation_checked_at` / `author_resolved_at`) roughly a minute after a post is scored and never look again. An account takedown typically lands *hours* after ingestion — the motivating case was ~6h — so a one-shot check would already have passed. `existence_checked_at` (migration `0028`, additive/nullable) instead records the *last time the post was confirmed present*; `fetch_bluesky_posts_needing_existence_recheck` re-selects a row once that timestamp is older than `EXISTENCE_RECHECK_STALE_HOURS` (default `3`), so every ranked post is re-verified repeatedly across its whole 24h feed life. The partial index `processed_posts_existence_pending_idx` is ordered `existence_checked_at ASC NULLS FIRST` so "never checked, then longest-ago checked" is a forward range scan that stops at `LIMIT`.
+
+Scoped to `rank_score IS NOT NULL` for the same reason as `author_resolver.py` — most ingested Bluesky posts never rank, and a dead "View original" link only matters on a post someone can actually see — and for the same reason must run *after* `refresh_rankings()` in `main.py`'s loop.
+
+### Relationship to the real-time path
+
+`ingestion/src/bluesky.ts` also handles this in real time now: it acts on Jetstream `operation:"delete"` commits (→ `deleteBySourceId`, mirroring `blueskyLabels.ts`, with the same `pendingExclusions.ts` guard for a delete that races its own insert) and `kind:"account"` frames reporting `active:false` with a terminal status (`takendown`/`suspended`/`deleted` — not the reversible `deactivated`) (→ `blockAuthor`, after which the existing `purge_blocked_authors` sweep removes the account's posts). That path is near-instant but incomplete on its own: `bluesky.ts`'s Jetstream connection carries no cursor, so any frame arriving during a reconnect is lost for good. `existence_recheck.py` is the processing-side backstop that catches those — the same real-time-listener-plus-independent-sweep pairing the adult-label path already uses (`blueskyLabels.ts` + `moderation_recheck.py`).
+
+### Parameters
+
+- **`EXISTENCE_RECHECK_INTERVAL_SECONDS`** (default `300`) — sweep throttle. A safety backstop like `MODERATION_RECHECK_INTERVAL_SECONDS`, but a takedown is never urgent to the second, so it's throttled in minutes. See [Configuration: processing](Configuration-Processing).
+- **`EXISTENCE_RECHECK_STALE_HOURS`** (default `3`) — how long after a post's last confirmed-present check it becomes a re-check candidate again.
+- **`EXISTENCE_RECHECK_BATCH_SIZE`** (default `500`) — max candidates fetched per sweep.
+- **`APPVIEW_BASE`** / **`GET_POSTS_MAX_URIS`** / **`APPVIEW_REQUEST_TIMEOUT_SECONDS`** — shared with the other three modules, from `util/bluesky_appview.py`.
+
 ## How this evolves
 
-This page describes `quote_resolver.py`/`moderation_recheck.py`/`author_resolver.py` as they actually read today, not a permanent contract. If this page and the code ever disagree, trust the code, and tell us — that means this page is stale.
+This page describes `quote_resolver.py`/`moderation_recheck.py`/`author_resolver.py`/`existence_recheck.py` as they actually read today, not a permanent contract. If this page and the code ever disagree, trust the code, and tell us — that means this page is stale.

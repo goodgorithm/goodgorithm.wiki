@@ -194,6 +194,22 @@ How many already-ranked Bluesky posts `resolve_authors()` sweeps per pass. Same 
 
 How often `resolve_authors()` runs, throttled independently of the main processing loop for the same reason as `MODERATION_RECHECK_INTERVAL_SECONDS` — it calls Bluesky's public AppView in batches. Cosmetic rather than a safety backstop, though, so there's no equivalent pressure to keep it below `REFRESH_RANKINGS_INTERVAL_SECONDS`'s 30s the way the moderation recheck interval is; it just needs to run after that stage within the same loop iteration (`main.py`'s ordering, not this throttle, guarantees that).
 
+## Existence recheck
+
+Drops an already-ranked Bluesky post once its source is gone — user delete, post detach, or account takedown. See the [Bluesky AppView Resolvers](Bluesky-AppView-Resolvers#existence_recheckpy) page's `existence_recheck.py` section for the mechanics, why it's a *rolling* re-check rather than one-shot, and how it backstops `ingestion/`'s real-time Jetstream delete/account handling.
+
+### `EXISTENCE_RECHECK_BATCH_SIZE` (optional, default `500`)
+
+How many already-ranked Bluesky posts `recheck_existence()` sweeps per pass. Same trade-off shape as `MODERATION_RECHECK_BATCH_SIZE`.
+
+### `EXISTENCE_RECHECK_INTERVAL_SECONDS` (optional, default `300`)
+
+How often `recheck_existence()` runs. A safety backstop like the moderation recheck (a dead "View original" link is a visible defect), but a takedown is never urgent to the second — and this is only the net for the real-time Jetstream path's reconnect gaps — so it's throttled in minutes, not seconds. Must run after `refresh_rankings()` within the same loop iteration (`main.py`'s ordering guarantees it).
+
+### `EXISTENCE_RECHECK_STALE_HOURS` (optional, default `3`)
+
+How long after a post was last confirmed still-present it becomes a re-check candidate again. Unlike `moderation_checked_at` / `author_resolved_at` (set once), `existence_checked_at` is re-derived, so a post is re-verified repeatedly across its 24h feed life. Lower = tighter worst-case latency on catching a takedown, more `getPosts` calls; the default re-checks each ranked post ~8× over its lifetime.
+
 ## Coordinated network detection
 
 See the [Processing Infrastructure](Processing-Infrastructure#infranetwork_detectorpy) page's `infra/network_detector.py` section for why this signal (account-creation-date clustering) is used instead of the more obvious "many accounts, one domain" one. **Starting points, not empirically tuned** — treat any non-default value as unvalidated.
