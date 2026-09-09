@@ -4,7 +4,7 @@ How the eligible pool gets turned into an ordered `rank_score` every cycle. See 
 
 ## Base score, eligibility, and the ranking window
 
-`compute_base_score` is pure content-derived multiplication — `positivity(sentiment) × topicality × recency_decay × penalty_multiplier` — computed for every fetched post unconditionally in `run_cycle`, not just the ones that end up ranked. `penalty_multiplier` is the product of every content-derived devalue penalty (context-dependency, bare link-share, aggregator instance, post shape, …), `1.0` for the large majority of posts; the [Penalties](Penalties) page covers the box. It's computed once in `run_cycle` and persisted on `processed_posts.penalty_multiplier` (with the per-penalty breakdown in `penalty_detail` JSONB), then read straight back by `refresh_rankings` — it re-ranks off the stored column and never revisits `raw_json`.
+`compute_base_score` is pure content-derived multiplication — `positivity(sentiment) × topicality × recency_decay × penalty_multiplier` — computed for every fetched post unconditionally in `run_cycle`, not just the ones that end up ranked. `penalty_multiplier` is the product of every content-derived devalue penalty (context-dependency, bare link-share, hashtag bag, aggregator instance, post shape, …), `1.0` for the large majority of posts; the [Penalties](Penalties) page covers the box. It's computed once in `run_cycle` and persisted on `processed_posts.penalty_multiplier` (with the per-penalty breakdown in `penalty_detail` JSONB), then read straight back by `refresh_rankings` — it re-ranks off the stored column and never revisits `raw_json`.
 
 `recency_decay` is a standard exponential half-life: `0.5 ** (age_hours / RANKING_HALF_LIFE_HOURS)`. Because `compute_base_score` runs on arbitrarily old posts (backlog/boosted ingestion can surface content genuinely months old), the decayed value can underflow Postgres's `REAL` (float4) column — still a valid nonzero Python float, but too small for `REAL` to store, raising `NumericValueOutOfRange` on write. `MIN_DECAY` (`1e-30`, comfortably above float4's ~1.4e-45 underflow floor) snaps anything below it to exactly `0.0` instead — both safely representable and the semantically correct value for "no recency weight left." This is a correctness-tied implementation constant, not an operator tunable, so it's deliberately not an env var.
 
@@ -28,6 +28,12 @@ There is no structural marker to key off — Mastodon's `card.type` is `"link"` 
 Shape (c) is deliberately looser than a precision-first rule — it demotes some genuine one-line hashtag-heavy human shares. The hashtag-bag gate is what keeps a plain "Happy birthday, X! `<link>`" (no hashtags) out; a devalue (not an exclude) plus env-tunable thresholds keep the cost bounded.
 
 `link_share.classify` runs in `run_cycle`'s scoring loop, not the earlier filter loop where `context_dependency` runs — it can only ever devalue, never exclude.
+
+### Hashtag-bag devaluation
+
+`link_share.py`'s shape (c) only fires when a link is present. `hashtag_bag.py` is the linkless counterpart: a post that is mostly a pile of hashtags with almost no prose of its own — `#GrandCanyon #Arizona #Sunset #Orange #Trees #Beautiful`, a 14-tag author self-promo run, a `#LifeCoach #RelationshipCoach #RelationshipAdvice …` discoverability spray. The hashtag words carry enthusiastic-sounding vocabulary, so surface-valence sentiment rates the post positive and it clears the topicality floor — it ranks on keyword soup. `penalties.py`'s `hashtag_bag` entry multiplies `base_score` by `HASHTAG_BAG_DEVALUE_MULTIPLIER` (default `0.5`), not an exclude — some are an artist tagging a genuine piece of work.
+
+The gate is narrow on purpose, so it never bites "short + positive" in general (a real "New Kirby? Looks cute!" has no hashtags and is untouched): the post carries **no link** (that case is `link_share.py`'s), has at least `HASHTAG_BAG_MIN_HASHTAGS` (default `3`) hashtags, has at most `HASHTAG_BAG_MAX_PROSE_WORDS` (default `3`) words of its own once hashtags/mentions/URLs/emoji/punctuation are stripped (hashtags removed, **not** expanded the way `text_normalize` does), and the hashtags outnumber those words. Runs in the scoring loop; devalue only.
 
 ### Syndication-domain demotion
 
@@ -98,6 +104,7 @@ Textbook greedy MMR recomputes, for every remaining candidate on every round, it
 - **`RANKING_SIMILARITY_AUTHOR_WEIGHT`** (default `10.0`) — how strongly same-author posts count as "similar" for MMR's diversity penalty. Deliberately much larger than `TFIDF_WEIGHT`/`ENTITY_WEIGHT` — see the "MMR, briefly" section above for why. See [Content Policy](Content-Policy)'s source-diversity section for why this exists as a goal, not just a mechanism.
 - **`LINK_SHARE_DEVALUE_MULTIPLIER`** (default `0.4`) — the `base_score` multiplier for a bare link-share (see the section above). Validated `0 < x ≤ 1` at startup.
 - **`LINK_SHARE_MAX_ORIGINAL_CHARS`** (default `200`) — the ceiling on a post's own stripped text length for it to still count as a bare link-share.
+- **`HASHTAG_BAG_DEVALUE_MULTIPLIER`** (default `0.5`) — the `base_score` multiplier for a linkless hashtag bag (see the section above). Validated `0 < x ≤ 1` at startup. `HASHTAG_BAG_MAX_PROSE_WORDS` (default `3`) and `HASHTAG_BAG_MIN_HASHTAGS` (default `3`) are the shape gate.
 - **`AGGREGATOR_DEMOTE_MULTIPLIER`** (default `0.3`) — the `base_score` multiplier for a post from an `aggregator_instances`-listed Mastodon home instance (see the section above). Validated `0 < x ≤ 1` at startup.
 - **Post-shape** `devalue_multiplier` / `repeat_threshold` are not env vars — they're columns in the `post_shapes` DB table, one row per registered shape, overriding the `post_shape.py` registry literals. See [Configuration: processing](Configuration-Processing#post-shape-devaluation).
 

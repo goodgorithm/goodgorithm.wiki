@@ -26,6 +26,7 @@ extra_detail)` is a thin adapter:
 |---|---|---|---|
 | `context` | `context_dependency.py` (devalue half only) | `CONTEXT_DEPENDENCY_BLUESKY_DEVALUE_MULTIPLIER`, default `0.4` | a Bluesky reply to a different author |
 | `link_share` | `link_share.py` | `LINK_SHARE_DEVALUE_MULTIPLIER`, default `0.4` | a link card whose own text adds nothing beyond the card title |
+| `hashtag_bag` | `hashtag_bag.py` | `HASHTAG_BAG_DEVALUE_MULTIPLIER`, default `0.5` | a linkless post that is mostly hashtags with almost no prose of its own |
 | `aggregator` | `aggregator_demote.py` | `AGGREGATOR_DEMOTE_MULTIPLIER`, default `0.3` | a Mastodon post whose home instance is on `aggregator_instances` |
 | `syndication` | in `penalties.py` | `SYNDICATION_DEMOTE_MULTIPLIER`, default `0.3` | a post (either platform) linking through a `syndication_domains` domain — a dedicated RSS→social auto-poster / share-shortener (`dlvr.it`, `ift.tt`, …) |
 | `quote` | in `penalties.py` | `QUOTE_FILTERED_DEMOTE_MULTIPLIER`, default `0.4` | a Bluesky post whose quoted post failed moderation (`quote_content` `reason == "filtered"`) — `not_found` quotes are left untouched |
@@ -62,6 +63,13 @@ long-lived loop with no `re` timeout).
   caps how much of its own text a post can carry and still count as bare. The
   hashtag-bag trigger deliberately catches some genuine one-line hashtag-heavy human
   shares — the hashtag-bag gate keeps a plain "Happy birthday X! `<link>`" out.
+- **`hashtag_bag`** — the linkless counterpart of `link_share`'s shape (c): a post with **no
+  link**, at least `HASHTAG_BAG_MIN_HASHTAGS` (default `3`) hashtags, at most
+  `HASHTAG_BAG_MAX_PROSE_WORDS` (default `3`) words of its own once hashtags/mentions/URLs/
+  emoji/punctuation are stripped (hashtags removed, **not** expanded), and the hashtags
+  outnumber those words — `#GrandCanyon #Arizona #Sunset …`, a 14-tag self-promo run.
+  Keyword soup that surface-valence sentiment over-rates. Narrow on purpose so it never
+  bites "short + positive" in general (a tagless "New Kirby? Looks cute!" is untouched).
 - **`syndication`** — the post's link (via `util.url_extract.extract_raw_url`) resolves to a
   host on the moderator-curated `syndication_domains` table — dedicated RSS→social
   auto-posters and share-shorteners (`dlvr.it`, `ift.tt`, `cstu.io`, …), seeded narrow;
