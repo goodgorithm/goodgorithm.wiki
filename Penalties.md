@@ -75,10 +75,10 @@ long-lived loop with no `re` timeout).
 - **`quote`** — the post's Bluesky quote resolved to a moderation-filtered quoted post, so
   `quote_resolver.py` stored `quote_content = {"status": "unavailable", "reason": "filtered"}`
   (adult self-label / labeler adult label / excluded hashtag / suppressed-domain link on the
-  *quoted* post). The outer post is scored only on its own text, so an enthusiastic caption
-  over adult content otherwise ranks on its caption. A *demote*, not an exclude — some
-  matches are wholesome art-community endorsements of an 18+-flagged account. `not_found`
-  quotes (deleted / detached / blocked) are deliberately **not** penalised — near-pure
+  *quoted* post). The outer post is scored only on its own text, so a caption over adult
+  content otherwise ranks on the caption. A *demote*, not an exclude — many matches are
+  art-community endorsements of an 18+-flagged account or post whose own content is tame.
+  `not_found` quotes (deleted / detached / blocked) are **not** penalised — near-pure
   collateral. The check is an exact match on that blob; no sub-reason is recorded. See
   [Bluesky AppView Resolvers](Bluesky-AppView-Resolvers#quote_resolverpy).
 - **`shape`** — `post_shape.py`'s registry of structured-automated patterns: `nowplaying`
