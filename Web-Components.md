@@ -12,7 +12,7 @@ The `components/` tree under `web/src/` — the actual structure and reasoning b
 
 Infinite scroll via `IntersectionObserver` on a sentinel `div`, firing `fetchNextPage` when it enters view.
 
-Posts are deduped by `id` client-side, keeping the first (earlier-page) occurrence — `api/`'s `rank_score`-keyset pagination isn't fully airtight against the live background re-ranking that runs concurrently with pagination: a post can shift to a lower `rank_score` between page fetches and satisfy the cursor comparison again. This doesn't fix the server occasionally serving the same post twice, just stops it from ever rendering twice in one continuous scroll — a fuller fix (pinning a consistent ranking snapshot for the duration of a scroll session) is out of scope here.
+Posts are deduped by `id` client-side, keeping the first (earlier-page) occurrence — `api/`'s `rank_score`-keyset pagination isn't fully airtight against the live background re-ranking that runs concurrently with pagination: a post can shift to a lower `rank_score` between page fetches and satisfy the cursor comparison again. The dedup `Set` is seeded from `useFeed`'s `carriedSeenIds` (the ids this category showed before a reload/resume, persisted in `feedCursor.ts`), so it also holds across a resumed session, not just one continuous scroll. `api/` never dedupes server-side; a re-served row is dropped here and never renders.
 
 `relativeFractions` (see [`scoreScale.ts`](Web-Internals#lib)) is computed per-page and merged into one map, not recomputed over the whole growing post list — the same "already-rendered bars must never shift" reasoning as `scoreScale.ts` itself.
 
