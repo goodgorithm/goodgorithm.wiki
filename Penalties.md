@@ -28,14 +28,15 @@ extra_detail)` is a thin adapter:
 | `link_share` | `link_share.py` | `LINK_SHARE_DEVALUE_MULTIPLIER`, default `0.4` | a link card whose own text adds nothing beyond the card title |
 | `aggregator` | `aggregator_demote.py` | `AGGREGATOR_DEMOTE_MULTIPLIER`, default `0.3` | a Mastodon post whose home instance is on `aggregator_instances` |
 | `syndication` | in `penalties.py` | `SYNDICATION_DEMOTE_MULTIPLIER`, default `0.3` | a post (either platform) linking through a `syndication_domains` domain — a dedicated RSS→social auto-poster / share-shortener (`dlvr.it`, `ift.tt`, …) |
+| `quote` | in `penalties.py` | `QUOTE_FILTERED_DEMOTE_MULTIPLIER`, default `0.4` | a Bluesky post whose quoted post failed moderation (`quote_content` `reason == "filtered"`) — `not_found` quotes are left untouched |
 | `shape` | `post_shape.py` | the matched shape's `devalue_multiplier` (`post_shapes` DB row or registry literal) | a post matching a registered structured-automated shape |
 
 `penalties.apply(ctx)` iterates the registry, multiplies the multipliers, and records each
 one (plus any extras, like `shape`'s `shape_name`) into `PenaltyResult.detail`.
 `PenaltyContext` is assembled once per post in `run_cycle` and carries `source`,
 `author_id`, `raw_json`, `text`, the filter loop's already-computed
-`context_dependency.classify` result, and the moderation lists (`aggregator_instances`,
-`post_shapes` config).
+`context_dependency.classify` result, the moderation lists (`aggregator_instances`,
+`syndication_domains`, `post_shapes` config), and the already-resolved `quote_content` blob.
 
 ## Adding a penalty
 
@@ -71,6 +72,15 @@ long-lived loop with no `re` timeout).
   table. Mastodon-only; Bluesky has no per-instance federation. A *demote*, not an exclude
   — a separate table from `suppressed_domains` precisely because that one hard-deletes. See
   [`doc/MODERATION.md`](https://github.com/goodgorithm/goodgorithm/blob/main/doc/MODERATION.md).
+- **`quote`** — the post's Bluesky quote resolved to a moderation-filtered quoted post, so
+  `quote_resolver.py` stored `quote_content = {"status": "unavailable", "reason": "filtered"}`
+  (adult self-label / labeler adult label / excluded hashtag / suppressed-domain link on the
+  *quoted* post). The outer post is scored only on its own text, so an enthusiastic caption
+  over adult content otherwise ranks on its caption. A *demote*, not an exclude — some
+  matches are wholesome art-community endorsements of an 18+-flagged account. `not_found`
+  quotes (deleted / detached / blocked) are deliberately **not** penalised — near-pure
+  collateral. The check is an exact match on that blob; no sub-reason is recorded. See
+  [Bluesky AppView Resolvers](Bluesky-AppView-Resolvers#quote_resolverpy).
 - **`shape`** — `post_shape.py`'s registry of structured-automated patterns: `nowplaying`
   radio bots, and `promo` (prose-heavy marketing — content-farm reposts, directory-submission
   CTAs, affiliate/referral, asset-store listings, SEO listicles, B2B pitch). The

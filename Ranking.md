@@ -13,7 +13,7 @@ How the eligible pool gets turned into an ordered `rank_score` every cycle. See 
 ## Devalue penalties
 
 `pipeline_stages/penalties.py` is one registry that runs every penalty below and returns
-their product as `penalty_multiplier`. The three sections here are the mechanics of the
+their product as `penalty_multiplier`. The sections here are the mechanics of the
 individual penalties; the [Penalties](Penalties) page covers the box itself
 (`PenaltyContext`, `penalty_detail`, how to add one). All of them run in `run_cycle`'s
 per-post scoring loop and can only devalue — `context_dependency`'s *exclude* action is the
@@ -40,6 +40,10 @@ Some Mastodon accounts are automated aggregators — Flipboard's federating "mag
 `aggregator_demote.py` handles this directly: if a post's Mastodon home instance (via `bot_filter.canonical_account_id`, so a bare local `acct` still resolves to a real host) is on the `aggregator_instances` DB table, `base_score` is multiplied by `AGGREGATOR_DEMOTE_MULTIPLIER` (default `0.3` — harder than the two multipliers above, since an aggregator repost has no original take at all). It's a demote, not an exclude: Flipboard isn't off-mission, and some reshares are worth seeing, so a listed instance's posts stay in the feed, just well down it. The list is a *separate* table from `suppressed_domains` precisely because a `suppressed_domains` entry hard-deletes — see [Content Policy](Content-policy#source-diversity) and [`doc/MODERATION.md`](https://github.com/goodgorithm/goodgorithm/blob/main/doc/MODERATION.md) for how a moderator decides what belongs on it. Bluesky has no per-instance federation, so a Bluesky post is never affected.
 
 Like `link_share.classify`, this runs in `run_cycle`'s scoring loop and can only devalue.
+
+### Filtered-quote devaluation
+
+A Bluesky quote-post is scored on its own text only. When the *quoted* post fails moderation, `quote_resolver.py` stores `quote_content = {"status": "unavailable", "reason": "filtered"}` and the web client hides the embed — but the outer post's enthusiastic caption still scores and ranks (`I really love watching hairy men finger their holes 😵‍💫`, quoting a labeler-`porn`-tagged video, reached the top ~2% of `arts_culture`). `penalties.py`'s `quote` entry multiplies `base_score` by `QUOTE_FILTERED_DEMOTE_MULTIPLIER` (default `0.4`) on an exact match of that blob. A demote, not an exclude, and a touch gentler than the `0.3` family: a large, heavily-self-labelling corner of Bluesky is furry / OC / NSFW-adjacent art, where wholesome "love your art!" / "thanks for the commission!" / artshare posts routinely quote an 18+-flagged account or post even when the specific art is tame — roughly 40% of the matches. `not_found` quotes (deleted / detached / blocked) are deliberately **not** penalised — near-pure collateral. No sub-reason is recorded; the check treats every `filtered` cause the same. Runs in `run_cycle`'s scoring loop.
 
 ### Post-shape devaluation
 
