@@ -385,6 +385,10 @@ A shape with **no row** falls back to its registry literals (`nowplaying`: `0.3`
 
 How long `raw_posts` (and, via cascade, `processed_posts`) are kept before `cleanup_old_data()` deletes them — an alpha-stage storage cap, not a correctness requirement itself. Several other TTLs are keyed off this window by convention (see `CLAUDE.md`'s Data retention section) — most importantly `DEDUP_BAND_TTL_SECONDS` below, which `pipeline.py` actively checks against this at startup, refusing to start if dedup state would expire first.
 
+### `DB_CLEANUP_CHUNK_SIZE` / `DB_CLEANUP_MAX_PER_CYCLE` (optional, default `5000` / `50000`)
+
+`delete_old_raw_posts()` deletes rows past the `RETENTION_HOURS` cutoff in `DB_CLEANUP_CHUNK_SIZE`-row statements (oldest first, via `raw_posts_created_at_idx`) rather than one unbounded `DELETE` — a large backlog behind the cutoff (a retention-hours bump, or catching up after time away from the loop) could otherwise put hundreds of thousands of rows behind a single statement, risking Postgres's `statement_timeout`. Stops once a chunk matches fewer rows than the chunk size (nothing left) or `DB_CLEANUP_MAX_PER_CYCLE` total is reached for that cycle (more remains for the next one) — `cleanup_old_data()` runs every cycle with no interval gate, so a capped cycle just drains further on the next pass instead of one cycle running a delete marathon that starves everything else the loop needs to do.
+
 ## Deduplication
 
 See the [Deduplication](Deduplication) page for the algorithm itself and the full reasoning behind each of these — this is a quick-reference summary only. **Treat any non-default value as unvalidated** until re-checked against real near-duplicate pairs.

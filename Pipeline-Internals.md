@@ -113,7 +113,7 @@ Deliberately *not* called inline inside `run_cycle` against `kept_posts` the way
 
 ### `cleanup_old_data()`
 
-Deletes `raw_posts` past the retention cutoff every single cycle — safe to run unconditionally since the delete is indexed and typically matches nothing once the initial backlog is cleared. See `CLAUDE.md`'s Data retention section for the retention window itself, and why `ranking.py`'s `RANKING_MMR_WINDOW_HOURS` is left looking inconsistent with it on purpose.
+Deletes `raw_posts` past the retention cutoff every single cycle — safe to run unconditionally since the delete is indexed and typically matches nothing once the initial backlog is cleared. `db.delete_old_raw_posts()` does this in `DB_CLEANUP_CHUNK_SIZE`-row statements, capped at `DB_CLEANUP_MAX_PER_CYCLE` per cycle, rather than one unbounded statement — a real backlog behind the cutoff drains over several cycles instead of risking Postgres's `statement_timeout` on a single oversized delete (see [Configuration: processing](Configuration-Processing)). See `CLAUDE.md`'s Data retention section for the retention window itself, and why `ranking.py`'s `RANKING_MMR_WINDOW_HOURS` is left looking inconsistent with it on purpose.
 
 ### `PIPELINE_VERSION`
 
