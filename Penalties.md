@@ -70,11 +70,13 @@ long-lived loop with no `re` timeout).
   outnumber those words — `#GrandCanyon #Arizona #Sunset …`, a 14-tag self-promo run.
   Keyword soup that surface-valence sentiment over-rates. Narrow on purpose so it never
   bites "short + positive" in general (a tagless "New Kirby? Looks cute!" is untouched).
-- **`syndication`** — the post's link (via `util.url_extract.extract_raw_url`) resolves to a
-  host on the moderator-curated `syndication_domains` table — dedicated RSS→social
-  auto-posters and share-shorteners (`dlvr.it`, `ift.tt`, `cstu.io`, …), seeded narrow;
-  general shorteners (`bit.ly`, `buff.ly`) are left off (~40% false positives). Works on
-  **both** platforms. See [`doc/MODERATION.md`](https://github.com/goodgorithm/goodgorithm/blob/main/doc/MODERATION.md).
+- **`syndication`** — any of the post's linked hosts (via `util.url_extract.extract_all_urls`
+  — the platform's structured embed/card plus every URL in its own text, since the two can
+  point to different places) resolves to a host on the moderator-curated `syndication_domains`
+  table — dedicated RSS→social auto-posters and share-shorteners (`dlvr.it`, `ift.tt`,
+  `cstu.io`, …), seeded narrow; general shorteners (`bit.ly`, `buff.ly`) are left off (~40%
+  false positives). Works on **both** platforms. See
+  [`doc/MODERATION.md`](https://github.com/goodgorithm/goodgorithm/blob/main/doc/MODERATION.md).
 - **`aggregator`** — the post's Mastodon home instance (via
   `bot_filter.canonical_account_id`) is on the moderator-curated `aggregator_instances`
   table. Mastodon-only; Bluesky has no per-instance federation. A *demote*, not an exclude
