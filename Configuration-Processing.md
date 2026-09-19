@@ -82,11 +82,15 @@ This check runs on its own throttle (`REDIS_GUARD_INTERVAL_SECONDS`, default 30s
 
 ### `R2_MODELS_ACCOUNT_ID` / `R2_MODELS_ACCESS_KEY_ID` / `R2_MODELS_SECRET_ACCESS_KEY` / `R2_MODELS_BUCKET_NAME` (optional, all four or none)
 
-Cloudflare R2 credentials for the trained-model registry (sentiment CNN, category classifier), pointing at the `goodgorithm-models` bucket — a separate set from `R2_CORPUS_*`. Absence just means `sentiment.py` falls back to VADER and `category_model.py` falls back to `taxonomy.py`'s keyword matcher — it should never block the rest of the service from starting.
+Cloudflare R2 credentials for the trained-model registry (sentiment CNN, category classifier, political classifier, political-centroid signal), pointing at the `goodgorithm-models` bucket — a separate set from `R2_CORPUS_*`. Absence just means `sentiment.py` falls back to VADER, `category_model.py` falls back to `taxonomy.py`'s keyword matcher, and `political_model.py`/`political_centroid.py` simply have no score to offer (no fallback for either) — it should never block the rest of the service from starting.
 
 ### `SENTIMENT_MODEL_VERSION` / `CATEGORY_MODEL_VERSION` (optional)
 
 Pins the exact model version to load instead of resolving R2's `latest.json` pointer — used for a controlled rollout or a rollback (see the `release-sentiment-model`/`release-category-classifier` skills). Unset resolves to whatever's currently marked latest.
+
+### `POLITICAL_MODEL_VERSION` / `POLITICAL_CENTROID_MODEL_VERSION` (optional)
+
+Same pinning mechanism as `SENTIMENT_MODEL_VERSION`/`CATEGORY_MODEL_VERSION`, for `political_model.py`'s classifier and `political_centroid.py`'s nearest-centroid signal respectively. See [Political Content Detection](Political-Content-Detection).
 
 ## Text corpus export
 
@@ -272,6 +276,18 @@ Fraction of a tagged Bluesky post's letters that must be outside the Latin scrip
 
 Timeout for the one-time fastText model download.
 
+## Political content exclude
+
+See the [Political Content Detection](Political-Content-Detection) page for the full mechanics, and CLAUDE.md's Political content detection section for the policy-level why. These two vars govern the hard-exclude gate only — the devalue penalty's own threshold lives under [Penalties](#penalties) below.
+
+### `POLITICAL_EXCLUDE_CLASSIFIER_THRESHOLD` (optional, default `0.7128`)
+
+Minimum classifier score for a post to count toward the exclude gate. Both this and the centroid threshold below have to clear for a post to actually be excluded — neither alone is enough.
+
+### `POLITICAL_EXCLUDE_CENTROID_THRESHOLD` (optional, default `0.0058`)
+
+Minimum nearest-centroid score for a post to count toward the exclude gate.
+
 ## Ranking
 
 See the [Ranking](Ranking) page for the MMR mechanics and full reasoning. **Treat any non-default value as unvalidated** until re-checked against real production data.
@@ -318,11 +334,9 @@ How much of a page's body is read looking for `og:image`/`twitter:image` meta ta
 
 ## Penalties
 
-The four env vars below tune three of the `base_score` devalue penalties `pipeline_stages/penalties.py` composes into `penalty_multiplier` (the fourth, post-shape, has no env vars — its knobs are the `post_shapes` DB table). See the [Penalties](Penalties) page for the box.
+The env vars below tune the `base_score` devalue penalties `pipeline_stages/penalties.py` composes into `penalty_multiplier` (post-shape is the one exception — no env vars, its knobs are the `post_shapes` DB table instead). See the [Penalties](Penalties) page for the box.
 
 ### `CONTEXT_DEPENDENCY_BLUESKY_DEVALUE_MULTIPLIER` (optional, default `0.4`)
-
-The `base_score` multiplier applied to a Bluesky reply to a different author, instead of excluding it outright the way Mastodon's equivalent context-dependent posts are.
 
 The `base_score` multiplier applied to a Bluesky reply to a different author, instead of excluding it outright the way Mastodon's equivalent context-dependent posts are.
 
@@ -378,6 +392,18 @@ The per-shape knobs live in the **`post_shapes` DB table**, loaded via `db.fetch
 | `repeat_threshold` | matches from one `canonical_account_id` in the template-repeat window before `score_bot` forces `is_bot`; `NULL` = devalue only, never override |
 
 A shape with **no row** falls back to its registry literals (`nowplaying`: `0.3` / `3`; `promo`: `0.35` / `6`).
+
+### Political-content devaluation
+
+See the [Ranking](Ranking#political-content-devaluation) page for the full reasoning. The exclude gate's own two thresholds live under [Political content exclude](#political-content-exclude) above, not here — a different, stricter mechanism.
+
+#### `POLITICAL_DEVALUE_THRESHOLD` (optional, default `0.5`)
+
+Minimum classifier score for a post to be devalued — the classifier's own natural decision boundary, not a tuned budget. Only checked on a post that survived the stricter exclude gate.
+
+#### `POLITICAL_DEMOTE_MULTIPLIER` (optional, default `0.5`)
+
+The `base_score` multiplier applied above that threshold. Down-weighted, not excluded. Validated `0 < x ≤ 1` at startup.
 
 ## Data retention
 

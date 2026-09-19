@@ -9,6 +9,7 @@ Feature-level policy reasoning — why a hashtag gets excluded, why a language g
 **Filtering & scoring stages** (roughly in `run_cycle` order):
 
 - [Content Filtering](Content-Filtering) — `content_filter.py`'s seven hard-exclude checks and `language_filter.py`'s non-English detection.
+- [Political Content Detection](Political-Content-Detection) — the classifier + nearest-centroid signals, the AND-gate exclude, and the classifier-only devalue penalty.
 - [Deduplication](Deduplication) — MinHash, LSH banding, Jaccard confirmation, the URL-gated near-dup tier.
 - [Bot Filter](Bot-Filter) — the four bot/spam signals and their Redis state.
 - [Topicality](Topicality) — TF-IDF salience + entity-burst detection.
@@ -75,19 +76,25 @@ A post excluded by any of these never gets a `processed_posts` row at all — no
 
 `blocked_authors` is not one of these per-post checks. A blocked author's posts are kept out of `raw_posts` at ingestion time (`ingestion/` skips a `db.ts` `getBlockedAuthors` match before insert, on a `MODERATION_LISTS_REFRESH_SECONDS` cache; fails open), and anything already ingested when a block lands is removed by `purge_blocked_authors()` below.
 
-#### 3. Score the survivors
+#### 3. Political scoring and exclude
+
+`political_model.py`'s classifier and `political_centroid.py`'s nearest-centroid signal both run over `kept_posts` as a batch, right after the hard-exclude checks above and before dedup/bot-filter/topicality — a post this stage excludes never reaches those stages, or gets a `processed_posts` row, same as step 2's checks. Unlike step 2's `elif` chain, this computes real scores rather than a boolean, so it's its own step: `political_exclude.py`'s `is_political_excluded()` then excludes a post only when **both** scores clear their own threshold. See the [Political Content Detection](Political-Content-Detection) page.
+
+The classifier's score is kept for the posts that survive — reused later in step 6 for `penalties.py`'s devalue check, not recomputed.
+
+#### 4. Score the survivors
 
 Dedup, bot filter, and topicality all run over `kept_posts` as a batch. Not because they share a call — each has its own reason to want batch context: dedup needs it so posts within the same batch can match each other, not just posts from prior cycles; topicality's TF-IDF fit is per-batch (within-batch term rarity), not per-post.
 
-#### 4. Quote and thumbnail resolution
+#### 5. Quote and thumbnail resolution
 
 Both follow the same shape: build a `{post_id: url_or_uri}` map first, collect the *distinct* non-null values, resolve those in one batched/deduped pass, then look the results back up per post when assembling each row. `extract_quote_uri`/`extract_link_needing_thumbnail` return `None` for the large majority of posts (no quote embed, no missing thumbnail), so in practice this is a handful of AppView calls or page fetches per cycle — not one per post.
 
-#### 5. Per-post scoring loop
+#### 6. Per-post scoring loop
 
-For each surviving post: bot score, sentiment score, and `base_score` (`positivity × topicality × recency_decay × penalty_multiplier`, where `penalty_multiplier` is `penalties.apply()`'s combined devalue product — see the [Penalties](Penalties) page) get computed, plus category. Category is deliberately kept outside `RankablePost`/`ranking.py` — a post-hoc filter on the existing score, not a ranking input (see `CLAUDE.md`'s Category taxonomy section). The resolved quote/thumbnail content from step 4 joins the row here too.
+For each surviving post: bot score, sentiment score, and `base_score` (`positivity × topicality × recency_decay × penalty_multiplier`, where `penalty_multiplier` is `penalties.apply()`'s combined devalue product — see the [Penalties](Penalties) page) get computed, plus category. Category is deliberately kept outside `RankablePost`/`ranking.py` — a post-hoc filter on the existing score, not a ranking input (see `CLAUDE.md`'s Category taxonomy section). The resolved quote/thumbnail content from step 5 joins the row here too.
 
-#### 6. Upsert and return
+#### 7. Upsert and return
 
 Writes are batched into chunks (`db.upsert_processed_posts`), not one round trip per post. The function returns the *pre-filter* post count, not the count actually scored — `main.py`'s backlog-aware sleep needs to know "did this cycle do work at all," and a cycle that excluded every single post it fetched should still count as work, not as an idle cycle.
 

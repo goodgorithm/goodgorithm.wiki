@@ -31,6 +31,7 @@ extra_detail)` is a thin adapter:
 | `syndication` | in `penalties.py` | `SYNDICATION_DEMOTE_MULTIPLIER`, default `0.3` | a post (either platform) linking through a `syndication_domains` domain — a dedicated RSS→social auto-poster / share-shortener (`dlvr.it`, `ift.tt`, …) |
 | `quote` | in `penalties.py` | `QUOTE_FILTERED_DEMOTE_MULTIPLIER`, default `0.4` | a Bluesky post whose quoted post failed moderation (`quote_content` `reason == "filtered"`) — `not_found` quotes are left untouched |
 | `shape` | `post_shape.py` | the matched shape's `devalue_multiplier` (`post_shapes` DB row or registry literal) | a post matching a registered structured-automated shape |
+| `political` | in `penalties.py` | `POLITICAL_DEMOTE_MULTIPLIER`, default `0.5` | a post the classifier scores at or above `POLITICAL_DEVALUE_THRESHOLD` (default `0.5`) that survived the stricter exclude gate |
 
 `penalties.apply(ctx)` iterates the registry, multiplies the multipliers, and records each
 one (plus any extras, like `shape`'s `shape_name`) into `PenaltyResult.detail`.
@@ -98,6 +99,12 @@ long-lived loop with no `re` timeout).
   `repeat_threshold`); the regexes stay in code. Composes with the
   [Bot Filter](Bot-Filter#post-shape-override)'s repeat-gated `is_bot` override, which reads
   the same registry.
+- **`political`** — see [Ranking](Ranking#political-content-devaluation) and
+  [Political Content Detection](Political-Content-Detection). A *demote*, not an exclude —
+  the stricter pair (the classifier **and** an independent nearest-centroid signal, both
+  above their own higher thresholds) already excludes outright in `run_cycle`'s hard-exclude
+  step (see [Content Policy](Content-policy#political-content)); this catches whatever
+  survives that gate using the classifier score alone, at a looser threshold.
 
 ## How this evolves
 

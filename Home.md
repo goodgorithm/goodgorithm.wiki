@@ -24,6 +24,7 @@ For code, issues, and contributing, see the [GitHub repo](https://github.com/goo
 **`processing/` stages and infrastructure:**
 
 - **[Content Filtering](Content-Filtering)** — `content_filter.py`'s seven hard-exclude checks and `language_filter.py`'s non-English detection.
+- **[Political Content Detection](Political-Content-Detection)** — the classifier + nearest-centroid signals, the AND-gate exclude, and the classifier-only devalue penalty.
 - **[Deduplication](Deduplication)** — how near-duplicate detection actually works (MinHash, LSH banding, Jaccard confirmation), explained from scratch, plus every tuning parameter.
 - **[Bot Filter](Bot-Filter)** — the four bot/spam signals, their weights, and the Redis state behind them.
 - **[Topicality](Topicality)** — how TF-IDF salience and entity-burst detection combine to score newsworthiness, explained from scratch, plus every tuning parameter.
