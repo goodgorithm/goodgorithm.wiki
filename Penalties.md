@@ -42,15 +42,13 @@ safe or unsafe to drop.
 A few other signals are still fetched or computed each cycle without feeding
 `penalty_multiplier` or `base_score`:
 
-- **`syndication_domains`** — still loaded into `db.ModerationLists` every cycle, but
-  `penalties.py`'s registry has no entry that reads it.
-- **`post_shapes`**' `devalue_multiplier` column — `post_shape.py`'s shape match still
-  feeds `bot_filter.py`'s repeat-gated `is_bot` override (see [Bot Filter](Bot-Filter#post-shape-override)), but its `devalue_multiplier` config isn't read by anything.
 - **`political_score`** — persisted per post for audit, same as `penalty_detail`, but
   nothing devalues `base_score` off it. See [Political Content Detection](Political-Content-Detection) for the (separate, still-live) hard-exclude gate.
 - **Quote-filtered content** — `quote_resolver.py` still marks a quoted post that failed
   moderation as `reason == "filtered"` on `quote_content`, and the web client still hides
   that embed, but nothing devalues the outer post's `base_score` for it.
+
+`post_shapes` carries only `enabled`/`repeat_threshold` — see [Bot Filter](Bot-Filter#post-shape-override).
 
 None of these are wired into `ranking.py` today. Re-wiring any of them (or adding a new
 entry) means one `PENALTIES` entry plus its evaluator — nothing in `ranking.py`/

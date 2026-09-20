@@ -354,18 +354,17 @@ The `penalty_multiplier` component for a Bluesky reply to a different author, in
 
 The `penalty_multiplier` component for a post whose Mastodon home instance is on the `aggregator_instances` table (Flipboard's federating "magazine" accounts and similar syndicated-headline services). Validated `0 < x ≤ 1` at startup. The instance list itself is moderator-curated in the DB (see [`doc/MODERATION.md`](https://github.com/goodgorithm/goodgorithm/blob/main/doc/MODERATION.md)), not an env var.
 
-### Post-shape config (tracked, not currently wired to a devalue)
+### Post-shape config
 
-See the [Bot Filter](Bot-Filter#post-shape-override) page for the live half of this — a matched shape's `repeat_threshold` still feeds `score_bot`'s `is_bot` override. There are **no env vars** for this stage; its knobs live in the **`post_shapes` DB table**, loaded via `db.fetch_moderation_lists()`'s cache (edit by hand in the Supabase SQL editor — see [`doc/MODERATION.md`](https://github.com/goodgorithm/goodgorithm/blob/main/doc/MODERATION.md)):
+See the [Bot Filter](Bot-Filter#post-shape-override) page — a matched shape's `repeat_threshold` feeds `score_bot`'s `is_bot` override. There are **no env vars** for this stage; its knobs live in the **`post_shapes` DB table**, loaded via `db.fetch_moderation_lists()`'s cache (edit by hand in the Supabase SQL editor — see [`doc/MODERATION.md`](https://github.com/goodgorithm/goodgorithm/blob/main/doc/MODERATION.md)):
 
 | column | meaning |
 |---|---|
 | `name` | the `post_shape.py` shape slug this row configures (`nowplaying`, `promo`) |
 | `enabled` | `false` disables the shape entirely — no `is_bot` override |
-| `devalue_multiplier` | carried on the row, but currently unread — `penalties.py`'s registry has no `shape` entry |
 | `repeat_threshold` | matches from one `canonical_account_id` in the template-repeat window before `score_bot` forces `is_bot`; `NULL` = never override |
 
-A shape with **no row** falls back to its registry literals (`nowplaying`: `0.3` / `3`; `promo`: `0.35` / `6`).
+A shape with **no row** falls back to its registry literal (`nowplaying`: `3`; `promo`: `6`).
 
 ## Data retention
 
