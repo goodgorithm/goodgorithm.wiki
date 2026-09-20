@@ -1,6 +1,6 @@
 # Categorization
 
-How a post gets assigned one of the 4 categories (`science_technology`, `arts_culture`, `food_dining`, `diaries_daily_life`) that `/feed`'s `?category=` filter and `web/`'s category selector use (displayed as "Daily Life" in the UI). This page covers the *mechanism* — `processing/src/pipeline_stages/category_model.py` and `taxonomy.py`. See `CLAUDE.md`'s Category filtering section for why these are the categories.
+How a post gets assigned one of the 4 categories (`science_technology`, `arts_culture`, `food_dining`, `diaries_daily_life`) that `/feed`'s `?category=` param filters on. This page covers the *mechanism* — `processing/src/pipeline_stages/category_model.py` and `taxonomy.py`. See `CLAUDE.md`'s Category filtering section for why these are the categories, and for the current state of `?category=`'s consumers (no shipped `web/` UI filters on it today).
 
 ## Two paths, one process-wide choice
 

@@ -2,6 +2,8 @@
 
 Runs after dedup/bot-filter in the processing cycle, scoring how substantive or newsworthy a post's subject matter is — distinct from sentiment (is it positive) and distinct from spam detection (is it bot-like). Implementation lives in `processing/src/pipeline_stages/topicality.py`.
 
+`topicality_score` (the combined signal below) is stored per post but isn't a `base_score` input today — see the [Ranking](Ranking) page. The entity list this module extracts still does real work, though: `RankablePost.entities` feeds MMR's diversity similarity matrix (shared-entity overlap between posts), independent of the scalar score.
+
 ## Two signals, combined
 
 **TF-IDF salience** — how distinctive is this post's vocabulary within the current processing batch. **Entity burst** — is this post mentioning something currently spiking across the wider incoming stream, not just this one batch. Combined as:
@@ -48,7 +50,7 @@ Every kept entity mention bumps a short-TTL Redis counter (`burst:entity:{name}`
 
 Redis keys truncate entity names to `TOPICALITY_ENTITY_KEY_MAX_LEN` characters (100 by default) — spaCy NER can produce long multi-word entity strings (a `WORK_OF_ART` or `EVENT` label especially) with no length bound otherwise, an unbounded-length key risk (see the [Configuration](Configuration) page's Redis capacity section). This only affects the Redis key name, never the `entities` field actually persisted per post.
 
-`RedisBurstIndex.bump_entities` catches and degrades to the same shape it already returns for "no entities at all" (`[{} for _ in entities_by_post]`) if the Redis pipeline itself fails — every post's burst component becomes 0 for the batch, so `score` just falls back to plain `tfidf_component`. A pure ranking-input weakening, no false signal in either direction, unlike [Bot Filter](Bot-Filter)'s or [Deduplication](Deduplication)'s own degrade paths. Calls `infra/degradation.py`'s `record("topicality", ...)`, readable from `processing/`'s status endpoint. See CLAUDE.md's Service resilience section.
+`RedisBurstIndex.bump_entities` catches and degrades to the same shape it already returns for "no entities at all" (`[{} for _ in entities_by_post]`) if the Redis pipeline itself fails — every post's burst component becomes 0 for the batch, so `score` just falls back to plain `tfidf_component`. A pure signal weakening, no false signal in either direction, unlike [Bot Filter](Bot-Filter)'s or [Deduplication](Deduplication)'s own degrade paths — and it only touches the burst component of `topicality_score`, not the entity list itself, which comes from spaCy NER independent of Redis. Calls `infra/degradation.py`'s `record("topicality", ...)`, readable from `processing/`'s status endpoint. See CLAUDE.md's Service resilience section.
 
 ## Batch processing
 

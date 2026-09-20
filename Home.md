@@ -24,12 +24,13 @@ For code, issues, and contributing, see the [GitHub repo](https://github.com/goo
 **`processing/` stages and infrastructure:**
 
 - **[Content Filtering](Content-Filtering)** — `content_filter.py`'s seven hard-exclude checks and `language_filter.py`'s non-English detection.
-- **[Political Content Detection](Political-Content-Detection)** — the classifier + nearest-centroid signals, the AND-gate exclude, and the classifier-only devalue penalty.
+- **[Political Content Detection](Political-Content-Detection)** — the classifier + nearest-centroid signals and the AND-gate exclude.
+- **[Quality Classifier](Quality-Classifier)** — the trained classifier behind `quality_score`, the hard-exclude gate, and how it became the sole input to `base_score`.
 - **[Deduplication](Deduplication)** — how near-duplicate detection actually works (MinHash, LSH banding, Jaccard confirmation), explained from scratch, plus every tuning parameter.
 - **[Bot Filter](Bot-Filter)** — the four bot/spam signals, their weights, and the Redis state behind them.
 - **[Topicality](Topicality)** — how TF-IDF salience and entity-burst detection combine to score newsworthiness, explained from scratch, plus every tuning parameter.
-- **[Penalties](Penalties)** — `penalties.py`, the one registry behind `base_score`'s `penalty_multiplier` (context-dependency, bare link-share, aggregator instance, post shape).
-- **[Context and Link-Share](Context-and-Link-Share)** — the `context` and `link_share` penalties' mechanics.
+- **[Penalties](Penalties)** — `penalties.py`'s two-entry registry (context-dependency, aggregator instance), computed and persisted purely for audit — not a `base_score` input.
+- **[Context](Context)** — the `context` penalty's mechanics.
 - **[Sentiment](Sentiment)** — the trained CNN, the VADER fallback, the ONNX I/O contract, and per-batch inference.
 - **[Categorization](Categorization)** — how a post gets assigned one of the categories: the trained classifier, its keyword-matching fallback, and why neither has env-configurable tunables.
 - **[Bluesky AppView Resolvers](Bluesky-AppView-Resolvers)** — `quote_resolver.py`, `moderation_recheck.py`, `author_resolver.py`: the shared batched-`getPosts` shape.

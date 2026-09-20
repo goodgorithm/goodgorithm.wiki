@@ -12,7 +12,7 @@ The `components/` tree under `web/src/` — the actual structure and reasoning b
 
 Infinite scroll via `IntersectionObserver` on a sentinel `div`, firing `fetchNextPage` when it enters view.
 
-Posts are deduped by `id` client-side, keeping the first (earlier-page) occurrence — `api/`'s `rank_score`-keyset pagination isn't fully airtight against the live background re-ranking that runs concurrently with pagination: a post can shift to a lower `rank_score` between page fetches and satisfy the cursor comparison again. The dedup `Set` is seeded from `useFeed`'s `carriedSeenIds` (the ids this category showed before a reload/resume, persisted in `feedCursor.ts`), so it also holds across a resumed session, not just one continuous scroll. `api/` never dedupes server-side; a re-served row is dropped here and never renders.
+Posts are deduped by `id` client-side, keeping the first (earlier-page) occurrence — `api/`'s `rank_score`-keyset pagination isn't fully airtight against the live background re-ranking that runs concurrently with pagination: a post can shift to a lower `rank_score` between page fetches and satisfy the cursor comparison again. The dedup `Set` is seeded from `useFeed`'s `carriedSeenIds` (the ids already shown before a reload/resume, persisted in `feedCursor.ts`), so it also holds across a resumed session, not just one continuous scroll. `api/` never dedupes server-side; a re-served row is dropped here and never renders.
 
 `relativeFractions` (see [`scoreScale.ts`](Web-Internals#lib)) is computed per-page and merged into one map, not recomputed over the whole growing post list — the same "already-rendered bars must never shift" reasoning as `scoreScale.ts` itself.
 
@@ -32,7 +32,7 @@ Composition root for a single post — header (source badge, author, relative ti
 
 ### `ScoreDetails.tsx`
 
-Shows raw numbers, not a natural-language explainer — the project's transparency stance is "publish the code/model and hand back the real numbers," not "generate a plausible-sounding reason" (see the [Algorithm](Algorithm) wiki page, linked directly from this component). Every number gets its own bar, anchored to a visual scale — a lone number never communicated magnitude on its own. Sentiment uses the fixed `scoreScale.ts` threshold-based fraction; topicality/base/rank use the per-page percentile fractions — see [`scoreScale.ts`](Web-Internals#lib) for why they're scaled differently.
+Shows raw numbers, not a natural-language explainer — the project's transparency stance is "publish the code/model and hand back the real numbers," not "generate a plausible-sounding reason" (see the [Algorithm](Algorithm) wiki page, linked directly from this component). Every number gets its own bar, anchored to a visual scale — a lone number never communicated magnitude on its own. Quality and recency each use `scoreScale.ts`'s fixed threshold-based/derived fractions; rank uses the per-page percentile fraction — see [`scoreScale.ts`](Web-Internals#lib) for why they're scaled differently. A `null` quality (quality-model outage) renders as `—`, not `NaN`.
 
 ### `CollapsiblePostText.tsx`
 
@@ -71,10 +71,6 @@ Three-state rendering matching `api/`'s `QuoteContent` shape exactly: `null` (Ma
 The shared blur-behind-a-real-button wrapper used by `ImageGrid`, `LinkCard`, and `VideoPlayer` — a sensitive-flagged post's link-card thumbnail or video can be exactly as graphic as an attached image, so all three need the same treatment, not just inline images.
 
 ## `components/` — chrome, navigation, branding
-
-### `CategorySelector.tsx`
-
-`DISPLAY_ORDER` is a local, alphabetized-by-label copy of `CATEGORIES` for this component's grid only — the canonical array (`api/src/types.ts`) keeps its research-driven declared order untouched everywhere else it's used (AJV validation, `processing/`'s taxonomy lookup).
 
 ### `ScrollToTopButton.tsx`
 

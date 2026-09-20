@@ -13,7 +13,8 @@ Feature-level policy reasoning — why a hashtag gets excluded, why a language g
 - [Deduplication](Deduplication) — MinHash, LSH banding, Jaccard confirmation, the URL-gated near-dup tier.
 - [Bot Filter](Bot-Filter) — the four bot/spam signals and their Redis state.
 - [Topicality](Topicality) — TF-IDF salience + entity-burst detection.
-- [Penalties](Penalties) — `penalties.py`, the one registry that runs every `base_score` devalue penalty (`context_dependency.py`, `link_share.py`, `aggregator_demote.py`, `post_shape.py`) and returns their product as `penalty_multiplier`. Per-penalty mechanics: [Context and Link-Share](Context-and-Link-Share) and the [Ranking](Ranking) page.
+- [Penalties](Penalties) — `penalties.py`'s two-entry registry (`context_dependency.py`, `aggregator_demote.py`), computed and persisted purely for audit — not read by `compute_base_score`. Per-entry mechanics: [Context](Context) and the [Ranking](Ranking) page.
+- [Quality Classifier](Quality-Classifier) — the trained classifier behind `quality_score`, the hard-exclude gate, and how it became the sole input to `base_score`.
 - [Sentiment](Sentiment) — the trained CNN, the VADER fallback, the ONNX I/O contract.
 - [Categorization](Categorization) — the trained classifier and its keyword fallback.
 - [Bluesky AppView Resolvers](Bluesky-AppView-Resolvers) — `quote_resolver.py`, `moderation_recheck.py`, `author_resolver.py` (shared batched-`getPosts` shape).
@@ -80,21 +81,25 @@ A post excluded by any of these never gets a `processed_posts` row at all — no
 
 `political_model.py`'s classifier and `political_centroid.py`'s nearest-centroid signal both run over `kept_posts` as a batch, right after the hard-exclude checks above and before dedup/bot-filter/topicality — a post this stage excludes never reaches those stages, or gets a `processed_posts` row, same as step 2's checks. Unlike step 2's `elif` chain, this computes real scores rather than a boolean, so it's its own step: `political_exclude.py`'s `is_political_excluded()` then excludes a post only when **both** scores clear their own threshold. See the [Political Content Detection](Political-Content-Detection) page.
 
-The classifier's score is kept for the posts that survive — reused later in step 6 for `penalties.py`'s devalue check, not recomputed.
+The classifier's score is kept for the posts that survive, persisted as `processed_posts.political_score` purely for audit — nothing downstream devalues off it today.
 
-#### 4. Score the survivors
+#### 4. Quality scoring and exclude
+
+`quality_model.py`'s classifier runs over `kept_posts` next, same batch shape as political scoring. `quality_exclude.py`'s `is_quality_excluded()` hard-excludes anything below `QUALITY_EXCLUDE_THRESHOLD` — a single-signal gate, not an AND-pair like political's, and fails open (never excludes) if the model didn't load. A post that survives carries its score forward; it becomes `RankablePost.quality_score`, the entire input to `compute_base_score` in step 6. See the [Quality Classifier](Quality-Classifier) page.
+
+#### 5. Score the survivors
 
 Dedup, bot filter, and topicality all run over `kept_posts` as a batch. Not because they share a call — each has its own reason to want batch context: dedup needs it so posts within the same batch can match each other, not just posts from prior cycles; topicality's TF-IDF fit is per-batch (within-batch term rarity), not per-post.
 
-#### 5. Quote and thumbnail resolution
+#### 6. Quote and thumbnail resolution
 
 Both follow the same shape: build a `{post_id: url_or_uri}` map first, collect the *distinct* non-null values, resolve those in one batched/deduped pass, then look the results back up per post when assembling each row. `extract_quote_uri`/`extract_link_needing_thumbnail` return `None` for the large majority of posts (no quote embed, no missing thumbnail), so in practice this is a handful of AppView calls or page fetches per cycle — not one per post.
 
-#### 6. Per-post scoring loop
+#### 7. Per-post scoring loop
 
-For each surviving post: bot score, sentiment score, and `base_score` (`positivity × topicality × recency_decay × penalty_multiplier`, where `penalty_multiplier` is `penalties.apply()`'s combined devalue product — see the [Penalties](Penalties) page) get computed, plus category. Category is deliberately kept outside `RankablePost`/`ranking.py` — a post-hoc filter on the existing score, not a ranking input (see `CLAUDE.md`'s Category taxonomy section). The resolved quote/thumbnail content from step 5 joins the row here too.
+For each surviving post: bot score, sentiment score, category, and `base_score` (`quality_score × recency_decay` — `quality_score` is step 4's survivor score) get computed. `penalties.py`'s registry also runs here, producing `penalty_multiplier`/`penalty_detail` — persisted alongside `base_score` but not folded into it; see the [Penalties](Penalties) page. Category is deliberately kept outside `RankablePost`/`ranking.py` — a post-hoc filter on the existing score, not a ranking input (see `CLAUDE.md`'s Category taxonomy section). The resolved quote/thumbnail content from step 6 joins the row here too.
 
-#### 7. Upsert and return
+#### 8. Upsert and return
 
 Writes are batched into chunks (`db.upsert_processed_posts`), not one round trip per post. The function returns the *pre-filter* post count, not the count actually scored — `main.py`'s backlog-aware sleep needs to know "did this cycle do work at all," and a cycle that excluded every single post it fetched should still count as work, not as an idle cycle.
 
@@ -102,7 +107,7 @@ Writes are batched into chunks (`db.upsert_processed_posts`), not one round trip
 
 Re-runs MMR over the full eligible window (see the [Algorithm](Algorithm) page's Ranking section), on its own throttle independent of `run_cycle` (`REFRESH_RANKINGS_INTERVAL_SECONDS`, see [Configuration: processing](Configuration-Processing)). It has to run even on a cycle with zero new posts — the eligible window's *membership* shifts on its own as posts age past `RANKING_MMR_WINDOW_HOURS`, which changes every remaining post's diversity trade-offs, not just a newly-arrived post's. See the [Ranking](Ranking) page.
 
-`db.fetch_rankable_posts` pushes `filter_eligible`'s `is_bot`/`is_dedup_canonical`/`sentiment_score` checks and the `RANKING_MMR_CANDIDATE_POOL_SIZE` cap into the query itself (`ORDER BY p.base_score DESC LIMIT pool_size`) rather than fetching every eligible post's full text for the whole time window and filtering/capping in Python — a query that could otherwise return the full text of the entire multi-thousand-post eligible window, every `REFRESH_RANKINGS_INTERVAL_SECONDS`, now returns at most `pool_size` rows. The `ORDER BY` uses each row's *previous* cycle's `base_score` (at most one `REFRESH_RANKINGS_INTERVAL_SECONDS` stale, since this same function rewrites it every cycle) as a proxy for the current cycle's own ranking cutoff — close enough given how little `recency_decay` moves in that window. `rank_posts()` itself still re-filters and re-caps in Python too, so it stays correct when called directly with an arbitrary post list (tests, a REPL) that didn't come through this query.
+`db.fetch_rankable_posts` pushes `filter_eligible`'s `is_bot`/`is_dedup_canonical` checks and the `RANKING_MMR_CANDIDATE_POOL_SIZE` cap into the query itself (`ORDER BY p.base_score DESC LIMIT pool_size`) rather than fetching every eligible post's full text for the whole time window and filtering/capping in Python — a query that could otherwise return the full text of the entire multi-thousand-post eligible window, every `REFRESH_RANKINGS_INTERVAL_SECONDS`, now returns at most `pool_size` rows. The `ORDER BY` uses each row's *previous* cycle's `base_score` (at most one `REFRESH_RANKINGS_INTERVAL_SECONDS` stale, since this same function rewrites it every cycle) as a proxy for the current cycle's own ranking cutoff — close enough given how little `recency_decay` moves in that window. `rank_posts()` itself still re-filters and re-caps in Python too, so it stays correct when called directly with an arbitrary post list (tests, a REPL) that didn't come through this query.
 
 ### `enforce_redis_capacity()`
 

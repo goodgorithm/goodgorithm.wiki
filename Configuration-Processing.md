@@ -82,7 +82,7 @@ This check runs on its own throttle (`REDIS_GUARD_INTERVAL_SECONDS`, default 30s
 
 ### `R2_MODELS_ACCOUNT_ID` / `R2_MODELS_ACCESS_KEY_ID` / `R2_MODELS_SECRET_ACCESS_KEY` / `R2_MODELS_BUCKET_NAME` (optional, all four or none)
 
-Cloudflare R2 credentials for the trained-model registry (sentiment CNN, category classifier, political classifier, political-centroid signal), pointing at the `goodgorithm-models` bucket — a separate set from `R2_CORPUS_*`. Absence just means `sentiment.py` falls back to VADER, `category_model.py` falls back to `taxonomy.py`'s keyword matcher, and `political_model.py`/`political_centroid.py` simply have no score to offer (no fallback for either) — it should never block the rest of the service from starting.
+Cloudflare R2 credentials for the trained-model registry (sentiment CNN, category classifier, political classifier, political-centroid signal, quality classifier), pointing at the `goodgorithm-models` bucket — a separate set from `R2_CORPUS_*`. Absence just means `sentiment.py` falls back to VADER, `category_model.py` falls back to `taxonomy.py`'s keyword matcher, and `political_model.py`/`political_centroid.py`/`quality_model.py` simply have no score to offer (no fallback for any of them) — it should never block the rest of the service from starting.
 
 ### `SENTIMENT_MODEL_VERSION` / `CATEGORY_MODEL_VERSION` (optional)
 
@@ -91,6 +91,10 @@ Pins the exact model version to load instead of resolving R2's `latest.json` poi
 ### `POLITICAL_MODEL_VERSION` / `POLITICAL_CENTROID_MODEL_VERSION` (optional)
 
 Same pinning mechanism as `SENTIMENT_MODEL_VERSION`/`CATEGORY_MODEL_VERSION`, for `political_model.py`'s classifier and `political_centroid.py`'s nearest-centroid signal respectively. See [Political Content Detection](Political-Content-Detection).
+
+### `QUALITY_MODEL_VERSION` (optional)
+
+Same pinning mechanism as `SENTIMENT_MODEL_VERSION`, for `quality_model.py`'s classifier (see the `release-quality-classifier` skill). See [Quality Classifier](Quality-Classifier).
 
 ## Text corpus export
 
@@ -278,7 +282,7 @@ Timeout for the one-time fastText model download.
 
 ## Political content exclude
 
-See the [Political Content Detection](Political-Content-Detection) page for the full mechanics, and CLAUDE.md's Political content detection section for the policy-level why. These two vars govern the hard-exclude gate only — the devalue penalty's own threshold lives under [Penalties](#penalties) below.
+See the [Political Content Detection](Political-Content-Detection) page for the full mechanics, and CLAUDE.md's Political content detection section for the policy-level why. These two vars govern the hard-exclude gate — the classifier's own score is also persisted for audit, but nothing currently devalues `base_score` off it.
 
 ### `POLITICAL_EXCLUDE_CLASSIFIER_THRESHOLD` (optional, default `0.7128`)
 
@@ -288,13 +292,17 @@ Minimum classifier score for a post to count toward the exclude gate. Both this 
 
 Minimum nearest-centroid score for a post to count toward the exclude gate.
 
+## Quality exclude
+
+See the [Quality Classifier](Quality-Classifier) page for the full mechanics. This is the real quality floor for the feed — `quality_score` becomes `base_score`'s only content-quality input once a post clears it.
+
+### `QUALITY_EXCLUDE_THRESHOLD` (optional, default `0.39`)
+
+Minimum quality-classifier score for a post to reach `RankablePost` at all. A single-signal gate, unlike political's AND-pair above.
+
 ## Ranking
 
 See the [Ranking](Ranking) page for the MMR mechanics and full reasoning. **Treat any non-default value as unvalidated** until re-checked against real production data.
-
-### `RANKING_POSITIVITY_THRESHOLD` (optional, default `0.3`)
-
-Minimum sentiment score for a post to be eligible for ranking at all.
 
 ### `RANKING_HALF_LIFE_HOURS` (optional, default `12.0`)
 
@@ -334,76 +342,30 @@ How much of a page's body is read looking for `og:image`/`twitter:image` meta ta
 
 ## Penalties
 
-The env vars below tune the `base_score` devalue penalties `pipeline_stages/penalties.py` composes into `penalty_multiplier` (post-shape is the one exception — no env vars, its knobs are the `post_shapes` DB table instead). See the [Penalties](Penalties) page for the box.
+`pipeline_stages/penalties.py`'s registry computes `penalty_multiplier`, but it's audit
+data — `compute_base_score` doesn't read it. See the [Penalties](Penalties) page for the
+full framing.
 
 ### `CONTEXT_DEPENDENCY_BLUESKY_DEVALUE_MULTIPLIER` (optional, default `0.4`)
 
-The `base_score` multiplier applied to a Bluesky reply to a different author, instead of excluding it outright the way Mastodon's equivalent context-dependent posts are.
+The `penalty_multiplier` component for a Bluesky reply to a different author, instead of excluding it outright the way Mastodon's equivalent context-dependent posts are.
 
-### Bare link-share devaluation
+### `AGGREGATOR_DEMOTE_MULTIPLIER` (optional, default `0.3`)
 
-See the [Context and Link-Share](Context-and-Link-Share#link_sharepy) page's `link_share.py` section and the [Ranking](Ranking#bare-link-share-devaluation) page for the full reasoning.
+The `penalty_multiplier` component for a post whose Mastodon home instance is on the `aggregator_instances` table (Flipboard's federating "magazine" accounts and similar syndicated-headline services). Validated `0 < x ≤ 1` at startup. The instance list itself is moderator-curated in the DB (see [`doc/MODERATION.md`](https://github.com/goodgorithm/goodgorithm/blob/main/doc/MODERATION.md)), not an env var.
 
-#### `LINK_SHARE_DEVALUE_MULTIPLIER` (optional, default `0.4`)
+### Post-shape config (tracked, not currently wired to a devalue)
 
-The `base_score` multiplier applied to a "bare link-share" — a post whose own text (URLs and hashtags stripped) is empty or a verbatim substring of its link card's title. Down-weighted, not excluded. Validated `0 < x ≤ 1` at startup.
-
-#### `LINK_SHARE_MAX_ORIGINAL_CHARS` (optional, default `200`)
-
-The ceiling on a post's own stripped text length for it to still count as a bare link-share — above this many characters the post has a take of its own and is never devalued, whatever the checks below say.
-
-#### `LINK_SHARE_TITLE_OVERLAP_RATIO` (optional, default `0.85`)
-
-Fuzzy fallback to the verbatim-substring check: the fraction of the author's own words (length > 2) that also appear in the card title. Catches a restated headline plus a trailing hashtag or emoji.
-
-#### `LINK_SHARE_THIN_CAPTION_CHARS` / `LINK_SHARE_HASHTAG_BAG_RATIO` (optional, default `35` / `0.3`)
-
-The card-independent trigger: a link is present, the author's own stripped words are at most `THIN_CAPTION_CHARS`, and hashtags over word count is at least `HASHTAG_BAG_RATIO`. Deliberately catches some genuine one-line hashtag-heavy human shares — the hashtag-bag gate keeps a plain "Happy birthday X! `<link>`" out.
-
-### Syndication-domain demotion
-
-See the [Ranking](Ranking#syndication-domain-demotion) page for the full reasoning.
-
-#### `SYNDICATION_DEMOTE_MULTIPLIER` (optional, default `0.3`)
-
-The `base_score` multiplier applied to a post (either platform) whose link host is on the `syndication_domains` table — dedicated RSS→social auto-posters and share-shorteners (`dlvr.it`, `ift.tt`, …). Down-weighted, not excluded. Validated `0 < x ≤ 1` at startup. The domain list is moderator-curated in the DB (see [`doc/MODERATION.md`](https://github.com/goodgorithm/goodgorithm/blob/main/doc/MODERATION.md)), not an env var.
-
-### Aggregator-instance demotion
-
-See the [Ranking](Ranking#aggregator-instance-demotion) page for the full reasoning.
-
-#### `AGGREGATOR_DEMOTE_MULTIPLIER` (optional, default `0.3`)
-
-The `base_score` multiplier applied to a post whose Mastodon home instance is on the `aggregator_instances` table (Flipboard's federating "magazine" accounts and similar syndicated-headline services). Down-weighted, not excluded. Validated `0 < x ≤ 1` at startup. Deliberately harder than the two multipliers above — an aggregator repost carries no original commentary at all. The instance list itself is moderator-curated in the DB (see [`doc/MODERATION.md`](https://github.com/goodgorithm/goodgorithm/blob/main/doc/MODERATION.md)), not an env var.
-
-### Post-shape devaluation
-
-See the [Ranking](Ranking#post-shape-devaluation) and [Bot Filter](Bot-Filter#post-shape-override) pages for the full reasoning.
-
-`post_shape.py` holds a code registry of structured automated post patterns: `nowplaying` ("now playing on `<station>`" radio bots) and `promo` (prose-heavy marketing — content-farm / directory-CTA / referral / asset-store / listicle / B2B phrasing). The regex patterns and per-entity key extraction stay in code — `processing/` is one long-lived loop with no regex timeout, so a DB-sourced pattern would be an unmitigated ReDoS surface. There are **no env vars** for this stage.
-
-The per-shape knobs live in the **`post_shapes` DB table**, loaded via `db.fetch_moderation_lists()`'s cache like the other moderator-curated lists (edit by hand in the Supabase SQL editor — see [`doc/MODERATION.md`](https://github.com/goodgorithm/goodgorithm/blob/main/doc/MODERATION.md)):
+See the [Bot Filter](Bot-Filter#post-shape-override) page for the live half of this — a matched shape's `repeat_threshold` still feeds `score_bot`'s `is_bot` override. There are **no env vars** for this stage; its knobs live in the **`post_shapes` DB table**, loaded via `db.fetch_moderation_lists()`'s cache (edit by hand in the Supabase SQL editor — see [`doc/MODERATION.md`](https://github.com/goodgorithm/goodgorithm/blob/main/doc/MODERATION.md)):
 
 | column | meaning |
 |---|---|
 | `name` | the `post_shape.py` shape slug this row configures (`nowplaying`, `promo`) |
-| `enabled` | `false` disables the shape entirely — no devalue, no `is_bot` override |
-| `devalue_multiplier` | `base_score` multiplier on a match (`0 < x ≤ 1`); `1.0` = no devalue |
-| `repeat_threshold` | matches from one `canonical_account_id` in the template-repeat window before `score_bot` forces `is_bot`; `NULL` = devalue only, never override |
+| `enabled` | `false` disables the shape entirely — no `is_bot` override |
+| `devalue_multiplier` | carried on the row, but currently unread — `penalties.py`'s registry has no `shape` entry |
+| `repeat_threshold` | matches from one `canonical_account_id` in the template-repeat window before `score_bot` forces `is_bot`; `NULL` = never override |
 
 A shape with **no row** falls back to its registry literals (`nowplaying`: `0.3` / `3`; `promo`: `0.35` / `6`).
-
-### Political-content devaluation
-
-See the [Ranking](Ranking#political-content-devaluation) page for the full reasoning. The exclude gate's own two thresholds live under [Political content exclude](#political-content-exclude) above, not here — a different, stricter mechanism.
-
-#### `POLITICAL_DEVALUE_THRESHOLD` (optional, default `0.5`)
-
-Minimum classifier score for a post to be devalued — the classifier's own natural decision boundary, not a tuned budget. Only checked on a post that survived the stricter exclude gate.
-
-#### `POLITICAL_DEMOTE_MULTIPLIER` (optional, default `0.5`)
-
-The `base_score` multiplier applied above that threshold. Down-weighted, not excluded. Validated `0 < x ≤ 1` at startup.
 
 ## Data retention
 
