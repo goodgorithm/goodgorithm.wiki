@@ -11,18 +11,19 @@ We poll a fixed, individually-vetted list of instances rather than any "popular 
 
 The current default list (`fosstodon.org`, `hachyderm.io`, `sciences.social`, `journa.host`, `universeodon.com`, `mstdn.social`, `mas.to`, `mastodon.world`) is picked for topical diversity, not just tech-community overlap: `fosstodon.org`/`hachyderm.io` skew tech, `sciences.social` adds science/discovery content, `journa.host` adds journalism, and the rest are general-purpose instances rather than more of the same niche. Configurable via `MASTODON_INSTANCES` — see the [Configuration](Configuration) page — but a new candidate should go through the same two checks above before being added.
 
-## Account opt-out signals: `discoverable` and `indexable`
+## Account opt-out signals: `discoverable`, `indexable`, and `noindex`
 
-Mastodon accounts carry two related but distinct public opt-out fields ([Account entity docs](https://docs.joinmastodon.org/entities/Account/)):
+Mastodon accounts carry three related but distinct public opt-out fields ([Account entity docs](https://docs.joinmastodon.org/entities/Account/)):
 
 - **`discoverable`** — opted into in-instance discovery (profile directory, "who to follow" recommendations). Added in API 2.7.0.
 - **`indexable`** — "allows indexing by search engines." Added in API 4.2.0, and the more literal match for "don't reuse my posts externally," which is exactly what a timeline-polling aggregator does.
+- **`noindex`** — "whether the local user has opted out of being indexed by search engines," added in API 4.0.0. A separate, overlapping opt-out from `indexable`, not a duplicate of it — Mastodon exposes both.
 
-`public` visibility on a post is not the same as consent for external reuse — this is a documented norm in the fediverse, and other aggregator tools (Awakari, Contentnation.net, Mnemo.social) have hit real friction specifically over consent, not over ranking mechanics. `ingestion/src/mastodon.ts`'s `isDiscoverable` respects either opt-out. `indexable: false` is actually the *more* common signal in practice (roughly 58–60% of posts across our polled instances, in a live sample) and frequently diverges from `discoverable` — checking only one field would miss a real share of explicit opt-outs.
+`public` visibility on a post is not the same as consent for external reuse — this is a documented norm in the fediverse, and other aggregator tools (Awakari, Contentnation.net, Mnemo.social) have hit real friction specifically over consent, not over ranking mechanics. `ingestion/src/mastodon.ts`'s `isDiscoverable` respects all three. `indexable: false` is actually the *more* common signal in practice (roughly 58–60% of posts across our polled instances, in a live sample) and frequently diverges from `discoverable` — checking only one field would miss a real share of explicit opt-outs.
 
-Both fields are nullable — older accounts, or remote accounts an instance hasn't fully cached federated data for, may not have them set. Only an explicit `false` excludes a post; `null`/`undefined` is treated as opted-in, so a missing field can never silently start dropping posts.
+All three fields are nullable — older accounts, or remote accounts an instance hasn't fully cached federated data for, may not have them set. Only an explicit opt-out value excludes a post (`false` for `discoverable`/`indexable`, `true` for `noindex` — note the inverted polarity); `null`/`undefined` is treated as opted-in, so a missing field can never silently start dropping posts.
 
-The account-settings field this maps to for the user (`noindex`) is only exposed via the authenticated `verify_credentials` endpoint, unreachable from this project's unauthenticated polling.
+`noindex` is genuinely `"local"`, per its own docs — confirmed live against our own polled instances' public timelines: it's a real, populated boolean for an account whose home instance is the one being polled (`fosstodon.org`'s own local accounts, say), but `null` for a federated account appearing on that same timeline from elsewhere, since a non-home instance has no way to know that account's own indexing preference. Reachable from our unauthenticated polling either way — no separate authenticated call needed, since `null` already falls back to "opted in" the same as any other unset field.
 
 ## Status content rendering quirks
 
