@@ -1,6 +1,6 @@
 # Political Content Detection
 
-How a post gets excluded or devalued for being political content. This page covers the *mechanism* — `processing/src/pipeline_stages/political_model.py`, `political_centroid.py`, and `political_exclude.py`. See `CLAUDE.md`'s Political content detection section for the policy-level why.
+How a post gets excluded for being political content. This page covers the *mechanism* — `processing/src/pipeline_stages/political_model.py`, `political_centroid.py`, and `political_exclude.py`. See `CLAUDE.md`'s Political content detection section for the policy-level why.
 
 ## Two signals, one exclude gate
 
@@ -13,18 +13,15 @@ Neither has a fallback if its model fails to load — unlike `sentiment.py`/`cat
 
 `political_exclude.py`'s `is_political_excluded(classifier_score, centroid_score)` hard-excludes a post only when **both** scores clear their own threshold — not either alone. A missing score (either model unloaded) always returns `False`: a fail-open exclude, same discipline as every model-backed stage in this codebase.
 
-## Thresholds
+## Threshold
 
-Two different operating points, deliberately:
+One operating point: `POLITICAL_EXCLUDE_CLASSIFIER_THRESHOLD` / `POLITICAL_EXCLUDE_CENTROID_THRESHOLD` (default `0.7128` / `0.0058`) — a deliberately strict pairing, since excluding is irreversible and invisible to the user, so both signals have to independently agree. A post either signal doesn't clear is left at full rank — the classifier's score is persisted for audit (`processed_posts.political_score`), but `penalties.py`'s registry has no entry that reads it, so nothing currently devalues `base_score` off it; see the [Penalties](Penalties) page.
 
-- **Exclude** (`POLITICAL_EXCLUDE_CLASSIFIER_THRESHOLD` / `POLITICAL_EXCLUDE_CENTROID_THRESHOLD`, default `0.7128` / `0.0058`) — the strict pairing. Excluding is irreversible and invisible to the user, so both signals have to independently agree.
-- **Devalue** (`penalties.py`'s `POLITICAL_DEVALUE_THRESHOLD`, default `0.5`) — the classifier's own natural decision boundary, used alone. Devalue is lower-stakes (a post stays visible, just ranked lower), so it doesn't need the centroid signal's agreement too.
-
-Unlike `category_model.py`'s `confidence_threshold` (shipped inside `config.json` alongside the model), all four of these are plain env vars — see [Configuration: processing](Configuration-Processing).
+Unlike `category_model.py`'s `confidence_threshold` (shipped inside `config.json` alongside the model), both of these are plain env vars — see [Configuration: processing](Configuration-Processing).
 
 ## Why this doesn't protect civic-warm content
 
-Neither signal measures tone — only topic. A genuinely warm, civic-minded post (a naturalization-ceremony photo, a first-time voter's excitement) scores just as "political" as a sharply partisan or negative one, and gets excluded or devalued at the same rate. This is a deliberate scope choice: catching political-topic content broadly was judged more valuable than the smaller cost of also catching its positive slice. A real, accepted gap, not a hidden one.
+Neither signal measures tone — only topic. A genuinely warm, civic-minded post (a naturalization-ceremony photo, a first-time voter's excitement) scores just as "political" as a sharply partisan or negative one, and gets excluded at the same rate. This is a deliberate scope choice: catching political-topic content broadly was judged more valuable than the smaller cost of also catching its positive slice. A real, accepted gap, not a hidden one.
 
 ## Model loading and fail-open behavior
 
