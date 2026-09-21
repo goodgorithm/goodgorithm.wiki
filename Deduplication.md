@@ -1,6 +1,6 @@
 # Deduplication
 
-Runs first in the processing cycle, catching near-duplicate posts (crossposts, syndicated stories, templated bot content) before they'd otherwise dilute the feed or get scored twice. Implementation lives in `processing/src/pipeline_stages/dedup.py`. This page explains the algorithm itself in some depth — MinHash and LSH aren't as universally familiar as, say, a hash table, so this isn't just an API reference.
+Runs after the political and quality hard-excludes have cleared the batch (see [Pipeline Internals](Pipeline-Internals)), catching near-duplicate posts (crossposts, syndicated stories, templated bot content) before they'd otherwise dilute the feed or get scored twice. Implementation lives in `processing/src/pipeline_stages/dedup.py`. This page explains the algorithm itself in some depth — MinHash and LSH aren't as universally familiar as, say, a hash table, so this isn't just an API reference.
 
 ## The problem
 

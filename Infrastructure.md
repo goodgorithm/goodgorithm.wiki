@@ -9,7 +9,7 @@ This is a description of our setup, not a tutorial guaranteed to reproduce it ex
 The pipeline is five distinct workloads, not one:
 
 1. **Ingestion** — a long-lived process consuming the Bluesky Jetstream WebSocket, plus periodic Mastodon polling. Needs an always-on process, not serverless/request-triggered compute.
-2. **Processing pipeline** — dedup, sentiment scoring, topic/newsworthiness detection, bot filtering, ranking. CPU-bound at inference time; runs as its own long-lived service.
+2. **Processing pipeline** — political and quality screening (a trained classifier's quality score is what actually drives ranking), deduplication, bot filtering, topic detection (its extracted entities also feed the ranking pass's diversity check), and sentiment/category scoring (computed and shown per post, not used in ranking). CPU-bound at inference time; runs as its own long-lived service.
 3. **API / backend** — serves the ranked feed to the app. A standard stateless, read-only HTTP service.
 4. **Web frontend** — a PWA that consumes the API's `/feed` endpoint. Static assets, no server component of its own.
 5. **ML training** — periodic (not continuous) fine-tuning of the sentiment model as language and labels shift. The only piece that benefits from a GPU, and only in short bursts.

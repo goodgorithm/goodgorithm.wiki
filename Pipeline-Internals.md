@@ -6,21 +6,24 @@ Feature-level policy reasoning — why a hashtag gets excluded, why a language g
 
 ## The processing pages
 
-**Filtering & scoring stages** (roughly in `run_cycle` order):
+**Inside `run_cycle`, in order:**
 
 - [Content Filtering](Content-Filtering) — `content_filter.py`'s seven hard-exclude checks and `language_filter.py`'s non-English detection.
-- [Political Content Detection](Political-Content-Detection) — the classifier + nearest-centroid signals, the AND-gate exclude, and the classifier-only devalue penalty.
+- [Political Content Detection](Political-Content-Detection) — the classifier + nearest-centroid signals and the AND-gate exclude.
+- [Quality Classifier](Quality-Classifier) — the trained classifier behind `quality_score`, the hard-exclude gate, and how it became the sole input to `base_score`. Runs immediately after political scoring, before dedup — not after it.
 - [Deduplication](Deduplication) — MinHash, LSH banding, Jaccard confirmation, the URL-gated near-dup tier.
-- [Bot Filter](Bot-Filter) — the four bot/spam signals and their Redis state.
 - [Topicality](Topicality) — TF-IDF salience + entity-burst detection.
-- [Penalties](Penalties) — `penalties.py`'s one-entry registry (`aggregator_demote.py`), computed and persisted purely for audit — not read by `compute_base_score`.
-- [Quality Classifier](Quality-Classifier) — the trained classifier behind `quality_score`, the hard-exclude gate, and how it became the sole input to `base_score`.
-- [Sentiment](Sentiment) — the trained CNN, the VADER fallback, the ONNX I/O contract.
-- [Categorization](Categorization) — the trained classifier and its keyword fallback.
-- [Context](Context) — `context_dependency.py`'s reply/quote classification, and `pipeline.resolve_context()`'s sweep that resolves a pending post's target and folds it into `quality_score` via `min()`.
-- [Bluesky AppView Resolvers](Bluesky-AppView-Resolvers) — `quote_resolver.py`, `moderation_recheck.py`, `author_resolver.py`, `existence_recheck.py` (shared batched-`getPosts` shape).
-- [Thumbnail Resolution](Thumbnail-Resolution) — filling a missing link-card thumbnail, and the SSRF defense.
-- [Ranking](Ranking) — how MMR turns the eligible pool into `rank_score`.
+- [Categorization](Categorization) — the trained classifier and its keyword fallback. Computed right after topicality, as its own batch call — it reads topicality's entity output as one of its inputs.
+- [Sentiment](Sentiment) — the trained CNN, the VADER fallback, the ONNX I/O contract. Another batch call, immediately after categorization.
+- [Thumbnail Resolution](Thumbnail-Resolution) — filling a missing link-card thumbnail, and the SSRF defense. Runs inline here, a pure derivation with no target-content fetch — not the same thing as reply/quote *context* resolution below, which isn't inline.
+- [Bot Filter](Bot-Filter) — the four bot/spam signals and their Redis state. Its Redis index is constructed back at the dedup step, but the actual per-post score isn't computed until here, in the same per-post loop that finalizes `base_score` — after dedup/topicality/categorization/sentiment/thumbnail resolution have all already run, not right after dedup.
+- [Penalties](Penalties) — `penalties.py`'s one-entry registry (`aggregator_demote.py`), computed in that same per-post loop — persisted purely for audit, not read by `compute_base_score` itself.
+
+**Separate throttled sweeps, called from `main.py`'s loop — not part of `run_cycle`:**
+
+- [Context](Context) — `context_dependency.py`'s reply/quote classification (this part *does* run inline in `run_cycle`, as one of the hard-exclude checks above) and `pipeline.resolve_context()`'s sweep (this part does not) that resolves a pending post's target and folds it into `quality_score` via `min()`.
+- [Bluesky AppView Resolvers](Bluesky-AppView-Resolvers) — `quote_resolver.py`, `moderation_recheck.py`, `author_resolver.py`, `existence_recheck.py` (shared batched-`getPosts` shape), each called from its own sweep, never from `run_cycle`.
+- [Ranking](Ranking) — how `refresh_rankings()`'s MMR pass turns the eligible pool into `rank_score`, the field `/v1/feed` actually orders by.
 
 **Supporting code:**
 
@@ -86,21 +89,25 @@ The classifier's score is kept for the posts that survive, persisted as `process
 
 #### 4. Quality scoring and exclude
 
-`quality_model.py`'s classifier runs over `kept_posts` next, same batch shape as political scoring. `quality_exclude.py`'s `is_quality_excluded()` hard-excludes anything below `QUALITY_EXCLUDE_THRESHOLD` — a single-signal gate, not an AND-pair like political's, and fails open (never excludes) if the model didn't load. A post that survives carries its score forward; it becomes `RankablePost.quality_score`, the entire input to `compute_base_score` in step 6. See the [Quality Classifier](Quality-Classifier) page.
+`quality_model.py`'s classifier runs over `kept_posts` next, same batch shape as political scoring. `quality_exclude.py`'s `is_quality_excluded()` hard-excludes anything below `QUALITY_EXCLUDE_THRESHOLD` — a single-signal gate, not an AND-pair like political's, and fails open (never excludes) if the model didn't load. A post that survives carries its score forward; it becomes `RankablePost.quality_score`, the entire input to `compute_base_score` in step 8. See the [Quality Classifier](Quality-Classifier) page. Everything from here on (dedup through sentiment/category) still runs for every survivor — it just isn't part of what decides `base_score`.
 
-#### 5. Score the survivors
+#### 5. Dedup and topicality
 
-Dedup, bot filter, and topicality all run over `kept_posts` as a batch. Not because they share a call — each has its own reason to want batch context: dedup needs it so posts within the same batch can match each other, not just posts from prior cycles; topicality's TF-IDF fit is per-batch (within-batch term rarity), not per-post.
+Dedup and topicality both run over `kept_posts` as a batch here — dedup needs batch context so posts within the same batch can match each other, not just posts from prior cycles; topicality's TF-IDF fit is per-batch (within-batch term rarity), not per-post. `bot_filter.RedisBotFilterIndex()` is also constructed in this block, but nothing reads it yet — the actual per-post bot score isn't computed until step 8.
 
-#### 6. Thumbnail resolution
+#### 6. Categorization and sentiment
+
+Two more batch calls, back to back, immediately after topicality: `category_model.categorize_batch(kept_posts, topicality_results)` (it takes topicality's just-computed entities as one of its own inputs), then `sentiment.score_sentiment_batch(kept_posts)`. Both results are held in memory and only attached to each post's row in step 8 below — neither is computed inside that per-post loop itself.
+
+#### 7. Thumbnail resolution
 
 Build a `{post_id: url}` map first, collect the *distinct* non-null values, resolve those in one batched/deduped pass, then look the results back up per post when assembling each row. `extract_link_needing_thumbnail` returns `None` for the large majority of posts (no missing thumbnail), so in practice this is a handful of page fetches per cycle — not one per post. Reply/quote-target resolution does *not* run here — a `"pending"` post's target is resolved on its own separate throttled sweep (`pipeline.resolve_context()`, see the [Context](Context) page), not inline in `run_cycle` — reply volume alone is roughly half of Bluesky's stream, far more than resolving synchronously here could absorb without hurting throughput.
 
-#### 7. Per-post scoring loop
+#### 8. Per-post finishing loop
 
-For each surviving post: bot score, sentiment score, category, and `base_score` (`quality_score × recency_decay`) get computed. `quality_score` here is step 4's survivor score — *unless* step 2's classification for this post was `"pending"`, in which case `quality_score` is written as `NULL` regardless of what step 4 actually computed, and `base_score` comes out `0.0` via `compute_base_score`'s existing model-outage fail-open path (no separate `ranking.py` branch needed for this). `context_status`/`context_kind` are written alongside (`'pending'` + the classified kind, or both `NULL` for an ordinary post) — this is what `pipeline.resolve_context()`'s later sweep looks for. `penalties.py`'s registry also runs here, producing `penalty_multiplier`/`penalty_detail` — persisted alongside `base_score` but not folded into it; see the [Penalties](Penalties) page. Category is deliberately kept outside `RankablePost`/`ranking.py` — a post-hoc filter on the existing score, not a ranking input (see `CLAUDE.md`'s Category taxonomy section). The resolved thumbnail content from step 6 joins the row here too.
+This is where the batch results from steps 3–7 finally get attached to individual rows, and where two things are computed for the first time, per post: **bot score** (`bot_filter.score_bot()`, using the index from step 5) and **`base_score`** (`quality_score × recency_decay`). `quality_score` here is step 4's survivor score — *unless* step 2's classification for this post was `"pending"`, in which case `quality_score` is written as `NULL` regardless of what step 4 actually computed, and `base_score` comes out `0.0` via `compute_base_score`'s existing model-outage fail-open path (no separate `ranking.py` branch needed for this). `context_status`/`context_kind` are written alongside (`'pending'` + the classified kind, or both `NULL` for an ordinary post) — this is what `pipeline.resolve_context()`'s later sweep looks for. `penalties.py`'s registry also runs here, producing `penalty_multiplier`/`penalty_detail` — persisted alongside `base_score` but not folded into it; see the [Penalties](Penalties) page. Category is deliberately kept outside `RankablePost`/`ranking.py` — a post-hoc filter on the existing score, not a ranking input (see `CLAUDE.md`'s Category taxonomy section). The resolved thumbnail content from step 7 joins the row here too.
 
-#### 8. Upsert and return
+#### 9. Upsert and return
 
 Writes are batched into chunks (`db.upsert_processed_posts`), not one round trip per post. The function returns the *pre-filter* post count, not the count actually scored — `main.py`'s backlog-aware sleep needs to know "did this cycle do work at all," and a cycle that excluded every single post it fetched should still count as work, not as an idle cycle.
 

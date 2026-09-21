@@ -4,7 +4,9 @@ This walks through exactly what happens to a post between the moment it's ingest
 
 For the function-level detail behind the scoring stages below — the exact order `processing/`'s pipeline runs its checks in, and why — see [Pipeline Internals](Pipeline-Internals).
 
-**Ingestion → Political/quality screening → Dedup → Bot filter → Topicality → Category → Sentiment → Base score → Ranking (MMR) → API**
+**Ingestion → Political screening → Quality screening → Dedup → Topicality → Category → Sentiment → Bot filter → Base score → Ranking (MMR) → API**
+
+Only two of these stages actually determine a post's `base_score`: quality screening produces the score itself, and the base score step applies a recency half-life on top of it. Dedup and bot filter decide *whether* a post is eligible to be ranked at all, not how highly. Topicality, category, and sentiment are computed and stored on every post — for the API response, for audit, and (topicality's extracted entities specifically) for ranking's own diversity check — but none of the three feeds `base_score`.
 
 ## 1. Ingestion
 
@@ -16,34 +18,21 @@ Two independent, always-on consumers write into a single `raw_posts` table, each
 
 Neither path touches an authenticated endpoint or a paid API.
 
-## 2. Political and quality screening
+## 2. Political screening
 
-Two independent classifiers run early, right after content/language filtering and before dedup — a post either of them excludes never spends the downstream compute.
+A TF-IDF + logistic-regression classifier and a separate nearest-centroid signal over word embeddings each independently score how likely a post is to be political, right after content/language filtering and before dedup — a post this stage excludes never spends the downstream compute. Only when **both** clear their own threshold is the post hard-excluded — a deliberately strict pairing, since exclusion here is irreversible and invisible to the user. A post the exclude gate doesn't catch is left at full rank — the classifier's score is persisted for audit, but nothing currently devalues `base_score` off it. See the [Political Content Detection](Political-Content-Detection) page for the full mechanics.
 
-**Political content** — a TF-IDF + logistic-regression classifier and a separate nearest-centroid signal over word embeddings each independently score how likely a post is to be political. Only when **both** clear their own threshold is the post hard-excluded — a deliberately strict pairing, since exclusion here is irreversible and invisible to the user. A post the exclude gate doesn't catch is left at full rank — the classifier's score is persisted for audit, but nothing currently devalues `base_score` off it. See the [Political Content Detection](Political-Content-Detection) page for the full mechanics.
+## 3. Quality screening
 
-**Quality** — a TF-IDF + logistic-regression classifier trained to judge overall feed-quality substance (see [Quality Classifier](Quality-Classifier)) scores every post from 0 to 1. A post scoring below `QUALITY_EXCLUDE_THRESHOLD` (default `0.39`) is hard-excluded here — this is the real quality floor for the whole feed, not a downstream ranking penalty. A post that clears it carries its score forward as `quality_score`, which becomes the entire content-quality half of the base score below.
+A TF-IDF + logistic-regression classifier trained to judge overall feed-quality substance (see [Quality Classifier](Quality-Classifier)) scores every post from 0 to 1, right after political screening. A post scoring below `QUALITY_EXCLUDE_THRESHOLD` (default `0.39`) is hard-excluded here — this is the real quality floor for the whole feed, not a downstream ranking penalty. A post that clears it carries its score forward as `quality_score`, which becomes the *entire* content-quality input to the base score in step 9 below — the only one of this page's numbered stages, besides recency, that actually determines a post's rank.
 
-Both classifiers load once per process from R2 and fail open (never exclude) if the model can't load — a model outage degrades the feed, it doesn't take it down.
+Both this classifier and political screening's load once per process from R2 and fail open (never exclude) if the model can't load — a model outage degrades the feed, it doesn't take it down.
 
-## 3. Deduplication
+## 4. Deduplication
 
 Text is normalized (lowercased, URLs and @mentions stripped), broken into overlapping 4-word shingles, and hashed into a 128-permutation MinHash signature. The signature is banded into 16 LSH bands and checked against Redis for candidate matches from other recently-seen posts. A candidate is confirmed using the full MinHash Jaccard similarity — 0.7 or above counts as a near-duplicate.
 
 The first post seen for a cluster is canonical; later near-duplicates join the same cluster as non-canonical. Only canonical posts are eligible for ranking. Redis state has a 24-hour TTL — a fixed window, not one that resets on every hit.
-
-## 4. Bot filter
-
-Defensive-only: this stage can exclude a post from ranking, but never boost one. Four purely content- and behavior-derived signals — nothing here reads likes, follows, or reposts:
-
-- **Posting velocity** — posts in the last hour, capped at 15/hour for scoring.
-- **Self-duplication** — has this author already posted into this exact dedup cluster before?
-- **Lexical spam patterns** — link density, hashtag density, and ALL-CAPS ratio, each capped independently; the *worst* of the three counts, not the average.
-- **Template repetition** — the same fixed skeleton (an author's first and last few words) wrapped around varying middle content, repeated across their posts — the shape dedup's whole-text similarity misses.
-
-These combine into a weighted score — velocity 30%, self-duplication 25%, lexical 20%, template repetition 25% — and 0.5 or above flags a post as bot-like, excluding it from ranking. Velocity alone, even maxed out, can never cross that threshold by itself — a genuinely active person during breaking news shouldn't get flagged from that signal alone.
-
-Some structured automated patterns are handled separately from the weighted score — a registry of "post shapes", of which a "now playing on `<station>`" radio/stream post is the first. Their individual signals are each too weak to add up, but the structure is unmistakable, so once one account repeats a shape a few times it's flagged outright. A one-off "now playing on …" from a real person can't reach that count.
 
 ## 5. Topicality
 
@@ -53,7 +42,7 @@ Combines two signals:
 
 **Entity burst** — [spaCy](https://spacy.io)'s named-entity recognizer extracts people, organizations, places, events, and similar entities. Each mention bumps a short-lived (3-hour) Redis counter per entity across the whole incoming stream. A post mentioning an entity currently spiking (up to 5 mentions in that window) gets its topicality score boosted, up to double.
 
-The resulting `topicality_score` is stored per post but isn't a ranking input (see Base score below) — it's the extracted entity list, not the scalar, that still does real work: MMR's diversity term (see Ranking below) uses shared entities between posts to judge topical overlap.
+The resulting `topicality_score` is stored per post but isn't a `base_score` input (see Base score below) — it's the extracted entity list, not the scalar, that still does real work: MMR's diversity term (see Ranking below) uses shared entities between posts to judge topical overlap.
 
 ## 6. Category
 
@@ -67,9 +56,24 @@ A small convolutional neural network ([Kim 2014](https://arxiv.org/abs/1408.5882
 
 Output is a single score from -1 to 1. If no trained model can be loaded, the pipeline falls back automatically to [VADER](https://ojs.aaai.org/index.php/ICWSM/article/view/14550), a rule-based sentiment lexicon — which scorer produced a given score is recorded alongside it, never hidden after the fact.
 
-`sentiment_score` is stored and returned by the API on every post, but — like `topicality_score` — it isn't a ranking input; the quality classifier judges overall substance directly rather than being handed a separate positivity signal to combine. It stays computed and exposed because the shipped Android app's API contract still depends on the field being present.
+`sentiment_score` is stored and returned by the API on every post, but — like `topicality_score` — it isn't a `base_score` input; the quality classifier judges overall substance directly rather than being handed a separate positivity signal to combine. It stays computed and exposed because the shipped Android app's API contract still depends on the field being present.
 
-## 8. Base score
+## 8. Bot filter
+
+Defensive-only: this stage can exclude a post from ranking, but never boost one. Four purely content- and behavior-derived signals — nothing here reads likes, follows, or reposts:
+
+- **Posting velocity** — posts in the last hour, capped at 15/hour for scoring.
+- **Self-duplication** — has this author already posted into this exact dedup cluster before?
+- **Lexical spam patterns** — link density, hashtag density, and ALL-CAPS ratio, each capped independently; the *worst* of the three counts, not the average.
+- **Template repetition** — the same fixed skeleton (an author's first and last few words) wrapped around varying middle content, repeated across their posts — the shape dedup's whole-text similarity misses.
+
+These combine into a weighted score — velocity 30%, self-duplication 25%, lexical 20%, template repetition 25% — and 0.5 or above flags a post as bot-like, excluding it from ranking. Velocity alone, even maxed out, can never cross that threshold by itself — a genuinely active person during breaking news shouldn't get flagged from that signal alone.
+
+Some structured automated patterns are handled separately from the weighted score — a registry of "post shapes", of which a "now playing on `<station>`" radio/stream post is the first. Their individual signals are each too weak to add up, but the structure is unmistakable, so once one account repeats a shape a few times it's flagged outright. A one-off "now playing on …" from a real person can't reach that count.
+
+Scored last among this page's stages, immediately before base score below — but it can only ever exclude a post from ranking, never change its `base_score` value.
+
+## 9. Base score
 
 Every post that survives quality screening gets a single content-derived base score:
 
@@ -77,9 +81,9 @@ Every post that survives quality screening gets a single content-derived base sc
 base_score = quality_score × recency_decay
 ```
 
-`recency_decay` halves every 12 hours and is a pure function of post age. `quality_score` is the score from stage 2 above — the same value that gated whether the post reached this far at all. There is no field anywhere in this computation that could carry a like, repost, or follower count, even accidentally.
+`recency_decay` halves every 12 hours and is a pure function of post age. `quality_score` is the score from stage 3 above — the same value that gated whether the post reached this far at all. There is no field anywhere in this computation that could carry a like, repost, or follower count, even accidentally.
 
-A separate, content-derived devalue registry (currently just aggregator-instance syndication — see the [Penalties](Penalties) page) is computed and stored per post, but purely for audit: it doesn't multiply into `base_score` above. Same for the political classifier's own devalue signal.
+A separate, content-derived devalue registry (currently just aggregator-instance syndication — see the [Penalties](Penalties) page) is computed and stored per post, but purely for audit: it doesn't multiply into `base_score` above. Same for the political classifier's own audit-only score from step 2.
 
 ## Reply and quote context resolution
 
@@ -89,13 +93,13 @@ The referenced post goes through the same content/language/political checks a no
 
 See [Pipeline Internals](Pipeline-Internals) and [Context](Context) for the mechanism.
 
-## 9. Ranking (MMR)
+## 10. Ranking (MMR)
 
-Every processing cycle, the eligible pool is re-ranked from scratch. Eligible means: not bot-flagged and dedup-canonical — the quality floor has already been applied as a hard exclude in stage 2, so there's no separate score-based eligibility check here. The pool is windowed to the last 72 hours — bounded tighter in practice by the current 24-hour data retention — and capped at the top 2,000 posts by base score if it's larger than that, so ranking stays computationally bounded.
+Every processing cycle, the eligible pool is re-ranked from scratch. Eligible means: not bot-flagged and dedup-canonical — the quality floor has already been applied as a hard exclude in stage 3, so there's no separate score-based eligibility check here. The pool is windowed to the last 72 hours — bounded tighter in practice by the current 24-hour data retention — and capped at the top 2,000 posts by base score if it's larger than that, so ranking stays computationally bounded.
 
 Ranking uses [Maximal Marginal Relevance (MMR)](https://doi.org/10.1145/290941.291025): it greedily builds the ranked list one post at a time, picking whichever remaining post maximizes `0.7 × base_score − 0.3 × (similarity to posts already selected)`. Similarity blends three signals: TF-IDF cosine similarity and shared-entity overlap (the two content signals, weighted equally), plus a same-author term weighted much more heavily — two posts from one account count as "similar" for the diversity penalty regardless of topic, so a single prolific source can't keep refilling the feed from its own backlog once genuinely diverse alternatives run out. This is what stops one big story, or one loud source, from filling the feed.
 
-## 10. Serving
+## 11. Serving
 
 The API is stateless, read-only, and unauthenticated — no login, nothing user-specific about the response. The feed is paginated with an opaque cursor so results stay stable as new posts get scored between requests. Every post includes its full component scores, not just its final position.
 
