@@ -36,7 +36,7 @@ The query uses `WHERE NOT EXISTS (SELECT 1 FROM processed_posts p WHERE p.raw_po
 
 ### `fetch_unchecked_bluesky_posts`
 
-Feeds `pipeline.recheck_moderation()`: `WHERE r.source = 'bluesky' AND p.moderation_checked_at IS NULL`, newest-created-first (same reasoning as `fetch_unprocessed_posts` above — a post that ages out before ever being swept was never going to be useful to sweep). No time window needed on top of the `IS NULL` check — `moderation_checked_at` is set exactly once and never re-derived, the same contract `quote_content`/`generated_thumbnail_url` already follow, so a row leaving this result set is permanent, not a matter of falling outside some rolling window.
+Feeds `pipeline.recheck_moderation()`: `WHERE r.source = 'bluesky' AND p.moderation_checked_at IS NULL`, newest-created-first (same reasoning as `fetch_unprocessed_posts` above — a post that ages out before ever being swept was never going to be useful to sweep). No time window needed on top of the `IS NULL` check — `moderation_checked_at` is set exactly once and never re-derived, the same contract `generated_thumbnail_url` already follows, so a row leaving this result set is permanent, not a matter of falling outside some rolling window.
 
 ### `fetch_cluster_candidates`: promoted columns over JSON extraction
 

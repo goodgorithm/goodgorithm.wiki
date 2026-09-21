@@ -29,11 +29,11 @@ For code, issues, and contributing, see the [GitHub repo](https://github.com/goo
 - **[Deduplication](Deduplication)** — how near-duplicate detection actually works (MinHash, LSH banding, Jaccard confirmation), explained from scratch, plus every tuning parameter.
 - **[Bot Filter](Bot-Filter)** — the four bot/spam signals, their weights, and the Redis state behind them.
 - **[Topicality](Topicality)** — how TF-IDF salience and entity-burst detection combine to score newsworthiness, explained from scratch, plus every tuning parameter.
-- **[Penalties](Penalties)** — `penalties.py`'s two-entry registry (context-dependency, aggregator instance), computed and persisted purely for audit — not a `base_score` input.
-- **[Context](Context)** — the `context` penalty's mechanics.
+- **[Penalties](Penalties)** — `penalties.py`'s one-entry registry (aggregator instance), computed and persisted purely for audit — not a `base_score` input.
+- **[Context](Context)** — resolving a reply's/quote's target and folding it into `quality_score` via `min()`.
 - **[Sentiment](Sentiment)** — the trained CNN, the VADER fallback, the ONNX I/O contract, and per-batch inference.
 - **[Categorization](Categorization)** — how a post gets assigned one of the categories: the trained classifier, its keyword-matching fallback, and why neither has env-configurable tunables.
-- **[Bluesky AppView Resolvers](Bluesky-AppView-Resolvers)** — `quote_resolver.py`, `moderation_recheck.py`, `author_resolver.py`: the shared batched-`getPosts` shape.
+- **[Bluesky AppView Resolvers](Bluesky-AppView-Resolvers)** — `quote_resolver.py`, `moderation_recheck.py`, `author_resolver.py`, `existence_recheck.py`: the shared batched-`getPosts` shape.
 - **[Thumbnail Resolution](Thumbnail-Resolution)** — how a missing link-card thumbnail gets filled in, and the SSRF defense (safe-URL checking, redirect re-validation) that makes fetching arbitrary poster-supplied URLs safe to do.
 - **[Ranking](Ranking)** — how MMR turns the eligible pool into `rank_score`, the vectorized similarity computation behind it, and why there's both a time- and size-based cap on the candidate pool.
 - **[Processing Infrastructure](Processing-Infrastructure)** — the `infra/` code: Postgres access, the Redis-capacity guard, heartbeat/degradation signals, the status endpoint, the model registry, coordinated-network detection.

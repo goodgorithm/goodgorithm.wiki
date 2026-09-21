@@ -12,7 +12,7 @@ How the eligible pool gets turned into an ordered `rank_score` every cycle. See 
 
 ## Devalue penalties are audit-only, not a ranking input
 
-`pipeline_stages/penalties.py`'s registry (`context`, `aggregator`) computes a `penalty_multiplier`/`penalty_detail` per post and persists it to `processed_posts` — but `compute_base_score` above never reads it. This is a deliberate framing, not an oversight: the penalty box is observational, the same role `political_score` holds. See the [Penalties](Penalties) page for exactly what's computed and why.
+`pipeline_stages/penalties.py`'s registry (`aggregator` only) computes a `penalty_multiplier`/`penalty_detail` per post and persists it to `processed_posts` — but `compute_base_score` above never reads it. This is a deliberate framing, not an oversight: the penalty box is observational, the same role `political_score` holds. See the [Penalties](Penalties) page for exactly what's computed and why.
 
 ## MMR, briefly
 

@@ -8,29 +8,24 @@ the same observational role `political_score` holds.
 
 ## The registry
 
-Two entries today:
+One entry today:
 
 | name | module | multiplier | applies to |
 |---|---|---|---|
-| `context` | `context_dependency.py` (devalue half only) | `CONTEXT_DEPENDENCY_BLUESKY_DEVALUE_MULTIPLIER`, default `0.4` | a Bluesky reply to a different author |
 | `aggregator` | `aggregator_demote.py` | `AGGREGATOR_DEMOTE_MULTIPLIER`, default `0.3` | a Mastodon post whose home instance is on `aggregator_instances` |
 
 `penalties.apply(ctx)` iterates the registry, multiplies the multipliers, and records
-each one into `PenaltyResult.detail`, e.g. `{"context": 0.4, "aggregator": 1.0}`.
-`PenaltyContext` is assembled once per post in `run_cycle` and carries `source`,
-`author_id`, `raw_json`, `text`, the filter loop's already-computed
-`context_dependency.classify` result, and `aggregator_instances`.
+each one into `PenaltyResult.detail`, e.g. `{"aggregator": 1.0}`.
+`PenaltyContext` is assembled once per post in `run_cycle` and carries just `source`,
+`author_id`, and `aggregator_instances` — everything the one entry needs.
 
-The labelled evaluation set behind the pipeline's own validation carries no
-`author_id`/raw platform JSON to compute either signal from, so neither has measured
-evidence either way yet — both stay active pending real data rather than being assumed
-safe or unsafe to drop.
+A reply/quote-dependent post carries no entry in this registry at all — see
+[Context](Context): its referenced content is resolved and folded directly into its own
+`quality_score` via `min()`, so there's nothing left for a devalue multiplier to track
+for it.
 
 ## Per-entry detail
 
-- **`context`** — see [Context](Context). Its *exclude* action (a Mastodon reply /
-  quote-inline) still runs in `run_cycle`'s filter loop and deletes the post; only its
-  *devalue* action (a Bluesky reply to a different author) feeds this box.
 - **`aggregator`** — the post's Mastodon home instance (via
   `bot_filter.canonical_account_id`) is on the moderator-curated `aggregator_instances`
   table. Mastodon-only; Bluesky has no per-instance federation. A separate table from
@@ -44,9 +39,6 @@ A few other signals are still fetched or computed each cycle without feeding
 
 - **`political_score`** — persisted per post for audit, same as `penalty_detail`, but
   nothing devalues `base_score` off it. See [Political Content Detection](Political-Content-Detection) for the (separate, still-live) hard-exclude gate.
-- **Quote-filtered content** — `quote_resolver.py` still marks a quoted post that failed
-  moderation as `reason == "filtered"` on `quote_content`, and the web client still hides
-  that embed, but nothing devalues the outer post's `base_score` for it.
 
 `post_shapes` carries only `enabled`/`repeat_threshold` — see [Bot Filter](Bot-Filter#post-shape-override).
 

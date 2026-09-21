@@ -16,11 +16,11 @@ This service has grown the most variables of the three, so they're grouped by co
 - [Author resolution](#author-resolution)
 - [Coordinated network detection](#coordinated-network-detection)
 - [Content moderation](#content-moderation)
+- [Context resolution](#context-resolution)
 - [Bluesky AppView calls](#bluesky-appview-calls)
 - [Language filter](#language-filter)
 - [Ranking](#ranking)
 - [Thumbnail resolution](#thumbnail-resolution)
-- [Context dependency](#context-dependency)
 - [Bare link-share devaluation](#bare-link-share-devaluation)
 - [Aggregator-instance demotion](#aggregator-instance-demotion)
 - [Data retention](#data-retention)
@@ -252,13 +252,34 @@ Minimum distinct DIDs matching the shape for the `bluesky:funnel-network` row to
 
 `content_filter.py`'s own copy of the env var documented in full under [Configuration: ingestion](Configuration-Ingestion) — same name, independently read here for the self-applied-label check (not the moderation-stream check `ingestion/` does). Set it in both services to keep them in sync; Railway won't do that automatically.
 
+### `BLUESKY_EXCLUDE_LABEL_VALUES` (optional, default `!hide,!warn`)
+
+AT Protocol's other "system" label values, checked against either a post's or its author's labels alongside `BLUESKY_ADULT_LABEL_VALUES` — labeler-applied, so they can land on either subject. `!no-unauthenticated` (an account's own opt-out of being shown to unauthenticated viewers) and a self-declared `bot` label are checked separately, not part of this set — see CLAUDE.md's Content moderation section.
+
 ### `CONTENT_FILTER_FUNNEL_MIN_ADULT_HASHTAGS` (optional, default `5`)
 
 How many adult/funnel hashtags a Bluesky post must carry alongside a funnel call-to-action phrase ("…in my bio", "one tap away", …) for `content_filter.has_bluesky_funnel_shape` to hard-exclude it. Validated zero-false-positive at 4–6 against a 24h production sample. See the [Content Filtering](Content-Filtering#has_bluesky_funnel_shape) page.
 
+## Context resolution
+
+A separate, throttled sweep that resolves a pending reply/quote's target and folds it
+into `quality_score` via `min()` — see the [Context](Context) page for the mechanism.
+
+### `CONTEXT_RESOLVE_INTERVAL_SECONDS` (optional, default `10`)
+
+How often `pipeline.resolve_context()` runs, throttled independently of the main processing loop for the same reason as `MODERATION_RECHECK_INTERVAL_SECONDS` above — it calls an external API (Bluesky's AppView or a Mastodon instance) in batches.
+
+### `CONTEXT_RESOLVE_BATCH_SIZE` (optional, default `500`)
+
+How many pending posts `resolve_context()` sweeps per pass. Same trade-off shape as `MODERATION_RECHECK_BATCH_SIZE`.
+
+### `MASTODON_STATUS_REQUEST_TIMEOUT_SECONDS` (optional, default `10`)
+
+Per-request HTTP timeout for `mastodon_resolver.py`'s calls to each polled instance's own API — one request per target, since Mastodon has no batch-lookup endpoint like Bluesky's `getPosts`.
+
 ## Bluesky AppView calls
 
-Shared by every pipeline stage that calls Bluesky's public AppView directly — `quote_resolver.py`, `moderation_recheck.py`, and `author_resolver.py` (`util/bluesky_appview.py` holds the constants; see the [Bluesky AppView Resolvers](Bluesky-AppView-Resolvers#quote_resolverpy) page for the batching/filtering mechanics common to all three).
+Shared by every pipeline stage that calls Bluesky's public AppView directly — `quote_resolver.py`, `moderation_recheck.py`, and `author_resolver.py` (`util/bluesky_appview.py` holds the constants; see the [Bluesky AppView Resolvers](Bluesky-AppView-Resolvers#quote_resolverpy) page for the batching/filtering mechanics common to all three). `mastodon_resolver.py` calls Mastodon's own per-instance API instead, not Bluesky's AppView — its own timeout is `MASTODON_STATUS_REQUEST_TIMEOUT_SECONDS` above, not part of this shared set.
 
 ### `APPVIEW_REQUEST_TIMEOUT_SECONDS` (optional, default `10`)
 
@@ -345,10 +366,6 @@ How much of a page's body is read looking for `og:image`/`twitter:image` meta ta
 `pipeline_stages/penalties.py`'s registry computes `penalty_multiplier`, but it's audit
 data — `compute_base_score` doesn't read it. See the [Penalties](Penalties) page for the
 full framing.
-
-### `CONTEXT_DEPENDENCY_BLUESKY_DEVALUE_MULTIPLIER` (optional, default `0.4`)
-
-The `penalty_multiplier` component for a Bluesky reply to a different author, instead of excluding it outright the way Mastodon's equivalent context-dependent posts are.
 
 ### `AGGREGATOR_DEMOTE_MULTIPLIER` (optional, default `0.3`)
 

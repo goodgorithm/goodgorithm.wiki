@@ -12,7 +12,7 @@ Two independent, always-on consumers write into a single `raw_posts` table, each
 
 **Bluesky** — a persistent WebSocket connection to the public Jetstream firehose, subscribed specifically to `app.bsky.feed.post` creation events. Reconnects with exponential backoff (5s → 60s cap) on any drop. Only posts with no language tag or an explicit `en` tag are kept.
 
-**Mastodon** — polls the public timelines of eight instances (`fosstodon.org`, `hachyderm.io`, `sciences.social`, `journa.host`, `universeodon.com`, `mstdn.social`, `mas.to`, `mastodon.world`) every 30 seconds — each individually confirmed to have a genuinely open, unauthenticated public timeline, not assumed from a "popular instances" list. Only `public`-visibility, English posts are kept; HTML is stripped to plain text. Accounts that have opted out of discovery or search-engine indexing (the `discoverable`/`indexable` account fields) are skipped — public visibility isn't the same thing as consent for reuse.
+**Mastodon** — polls the public timelines of eight instances (`fosstodon.org`, `hachyderm.io`, `sciences.social`, `journa.host`, `universeodon.com`, `mstdn.social`, `mas.to`, `mastodon.world`) every 30 seconds — each individually confirmed to have a genuinely open, unauthenticated public timeline, not assumed from a "popular instances" list. Only `public`-visibility, English posts are kept; HTML is stripped to plain text. Accounts that have opted out of discovery, search-engine indexing, or a local instance's own indexing (the `discoverable`/`indexable`/`noindex` account fields) are skipped — public visibility isn't the same thing as consent for reuse.
 
 Neither path touches an authenticated endpoint or a paid API.
 
@@ -79,7 +79,15 @@ base_score = quality_score × recency_decay
 
 `recency_decay` halves every 12 hours and is a pure function of post age. `quality_score` is the score from stage 2 above — the same value that gated whether the post reached this far at all. There is no field anywhere in this computation that could carry a like, repost, or follower count, even accidentally.
 
-A separate, content-derived devalue registry (context-dependency, aggregator-instance syndication — see the [Penalties](Penalties) page) is computed and stored per post, but purely for audit: it doesn't multiply into `base_score` above. Same for the political classifier's own devalue signal.
+A separate, content-derived devalue registry (currently just aggregator-instance syndication — see the [Penalties](Penalties) page) is computed and stored per post, but purely for audit: it doesn't multiply into `base_score` above. Same for the political classifier's own devalue signal.
+
+## Reply and quote context resolution
+
+A Bluesky reply or quote-post, or Mastodon's equivalent conventions (a structured reply, or a `quote-inline`/`RE:` reference to a Bluesky post), doesn't carry enough meaning on its own to judge fairly, so the pipeline resolves what it's replying to or quoting before scoring it. The post is written with no `quality_score` on its first pass — sinking it to the bottom of ranking, the same fail-open path a quality-model outage uses — while a separate, throttled sweep fetches the reference: for a Bluesky reply, the thread's *original* post, not just the immediate parent (Bluesky's own reply record already names the thread root, so this costs no extra lookup); for a quote, the quoted post; for a Mastodon reply, the thread root via Mastodon's own thread-context API.
+
+The referenced post goes through the same content/language/political checks a normal post gets, and gets its own `quality_score` the same way. The final score is `min(the reply's own quality_score, the referenced post's quality_score)` — a conservative floor, never a boost: a thread never scores better than its weaker half. If the referenced content fails any check, the whole post is excluded, not just devalued. If it can't be resolved at all (deleted, network failure), the post falls back to scoring on its own merit alone.
+
+See [Pipeline Internals](Pipeline-Internals) and [Context](Context) for the mechanism.
 
 ## 9. Ranking (MMR)
 
