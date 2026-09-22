@@ -2,7 +2,7 @@
 
 Runs after dedup/bot-filter in the processing cycle, scoring how substantive or newsworthy a post's subject matter is — distinct from sentiment (is it positive) and distinct from spam detection (is it bot-like). Implementation lives in `processing/src/pipeline_stages/topicality.py`.
 
-`topicality_score` (the combined signal below) is stored per post but isn't a `base_score` input today — see the [Ranking](Ranking) page. The entity list this module extracts still does real work, though: `RankablePost.entities` feeds MMR's diversity similarity matrix (shared-entity overlap between posts), independent of the scalar score.
+`topicality_score` (the combined signal below) is stored per post but isn't a `base_score` input today — see the [Ranking](Ranking) page — and isn't exposed via `/v1/feed` either. The entity list this module extracts still does real work, though: `RankablePost.entities` feeds MMR's diversity similarity matrix (shared-entity overlap between posts), independent of the scalar score.
 
 ## Two signals, combined
 

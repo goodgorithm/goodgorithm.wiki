@@ -48,7 +48,7 @@ The resulting `topicality_score` is stored per post but isn't a `base_score` inp
 
 Each post is also assigned one of four content categories — **science & technology, arts & culture, food & dining, diaries / daily life**. The primary mechanism is a trained TF-IDF + logistic-regression classifier (classical ML, same constraint as sentiment); a keyword/phrase matcher is the whole-process fallback when the classifier can't load, and which one produced a label is recorded per post. A post whose text doesn't clear a confidence threshold gets no category.
 
-Category is deliberately **not** an input to the base score or the ranking below — it's a post-hoc filter available through `api/`'s `?category=` param (used by evaluation tooling, not by any shipped UI today), never a scoring signal, so it can't quietly become a thumb on the scale.
+Category is deliberately **not** an input to the base score or the ranking below — it's computed and stored per post but not exposed through the API today, never a scoring signal, so it can't quietly become a thumb on the scale.
 
 ## 7. Sentiment
 
@@ -56,7 +56,7 @@ A small convolutional neural network ([Kim 2014](https://arxiv.org/abs/1408.5882
 
 Output is a single score from -1 to 1. If no trained model can be loaded, the pipeline falls back automatically to [VADER](https://ojs.aaai.org/index.php/ICWSM/article/view/14550), a rule-based sentiment lexicon — which scorer produced a given score is recorded alongside it, never hidden after the fact.
 
-`sentiment_score` is stored and returned by the API on every post, but — like `topicality_score` — it isn't a `base_score` input; the quality classifier judges overall substance directly rather than being handed a separate positivity signal to combine. It stays computed and exposed because the shipped Android app's API contract still depends on the field being present.
+`sentiment_score` is stored on every post, but — like `topicality_score` — it isn't a `base_score` input; the quality classifier judges overall substance directly rather than being handed a separate positivity signal to combine. Neither is exposed via the API.
 
 ## 8. Bot filter
 

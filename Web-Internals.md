@@ -57,7 +57,7 @@ A thin `fetch` wrapper. `BASE_URL` comes from `VITE_API_BASE_URL`, baked in at b
 
 ### `types.ts`
 
-`api/`'s generated file (`types.generated.ts`) is the actual `api/`↔`web/` contract (see CLAUDE.md's Versioning & migration section for the sync mechanism); this file just re-exports it wholesale. `Category`/`CATEGORIES` still flow through from the generated file since `FeedPost.category` is a real response field, even though nothing in `web/` filters on it today.
+`api/`'s generated file (`types.generated.ts`) is the actual `api/`↔`web/` contract (see CLAUDE.md's Versioning & migration section for the sync mechanism); this file just re-exports it wholesale.
 
 ### `feedBootstrap.ts`
 

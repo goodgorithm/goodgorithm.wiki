@@ -70,7 +70,7 @@ docker run -d --name goodgorithm-valkey -p 6379:6379 valkey/valkey:8-alpine
 
 Leave `R2_MODELS_ACCOUNT_ID`/`R2_MODELS_ACCESS_KEY_ID`/`R2_MODELS_SECRET_ACCESS_KEY`/`R2_MODELS_BUCKET_NAME` unset in `processing/.env`. `config.r2_configured()` gates this cleanly — with it unset, `processing/` falls back to VADER for sentiment and a keyword taxonomy for category, both already-shipped, fully-supported paths (see the [Sentiment](Sentiment) and [Categorization](Categorization) pages), not a degraded hack. The trade-off: you're not exercising the real trained CNN/classifier locally. If you specifically need to, see the `release-sentiment-model`/`release-category-classifier` skills — that's a separate, occasional workflow, not part of ordinary local dev.
 
-One real consequence worth knowing up front: the keyword-taxonomy fallback matches far less than the trained classifier — only **~3%** of locally-scored posts land in one of the four categories (the rest get an empty `category`), versus the trained model's roughly two-thirds. `web/`'s UI has no "unfiltered" view — every tab is a specific category — so a fresh local session's category tabs stay on "No posts yet" for a good while even though the pipeline is working fine. The reliable "is it working?" check is the **no-category feed** (`curl -s localhost:3000/v1/feed` — see step 5d), which fills immediately. If you specifically want to exercise the category tabs, you just need to leave `ingestion/` + `processing/` (the long-lived loop, not `--once`) running longer — see step 5d for how long.
+Neither `sentiment_score` nor `category` is exposed via the API, so their classification quality doesn't affect any local-dev checkpoint below — the feed fills the same way regardless of which fallback path scored a post.
 
 ## 4. Wiring `.env` per service
 
@@ -128,15 +128,13 @@ cd api && npm install && npm run dev
 Checkpoint (two parts):
 
 1. `curl -s localhost:3000/health` reports `"reachable": true`.
-2. `curl -s "localhost:3000/v1/feed" | python3 -c "import json,sys; print(len(json.load(sys.stdin)['posts']))"` — **no `category=` param** — returns a number greater than 0. This is the real "the whole chain works" check: it needs a ranked post but not a *categorized* one, so it goes green within a minute or two of `processing/` first finding enough backlog to rank. (`/v1/feed?category=all` does **not** work here — `all` is a `web/`-only URL value; the API only takes the four real category names or no param at all.)
-
-The per-category feeds (`?category=science_technology` etc.) are a stricter check and, with the keyword-taxonomy fallback (step 3), a slow one — only ~3–4% of scored posts get any category, and the fallback's local mix is lopsided: `science_technology` first and by far the most (the tech-leaning Mastodon instances plus a keyword-heavy tech list), then `diaries_daily_life` and `arts_culture` well behind, and `food_dining` barely at all. To see a tab light up, run `processing/` as the **long-lived loop** (`uv run python src/main.py`, no `--once`) alongside `ingestion/` and wait: `science_technology` usually has a ranked post within **~10 minutes**, `diaries_daily_life` and `arts_culture` cross 1+ over the next **~20–40 minutes**, and `food_dining` may not show at all in a session under an hour or two. Getting one or two tabs populated is enough to prove the category path — you don't need all four. It's cadence-bound, not broken: the loop scores ~20 posts every few seconds while backlog lasts, and only a thin slice of those stick to a category.
+2. `curl -s "localhost:3000/v1/feed" | python3 -c "import json,sys; print(len(json.load(sys.stdin)['posts']))"` returns a number greater than 0. This is the real "the whole chain works" check: it goes green within a minute or two of `processing/` first finding enough backlog to rank.
 
 **5e. Web → rendered**
 ```bash
 cd web && npm install && npm run dev
 ```
-Open `http://localhost:5173`. The web UI only ever shows one category at a time, and per step 3's caveat every tab can sit on "No posts yet" for the first several minutes even though everything is working — so the definitive end-to-end proof is step 5d's no-`category` feed call, not the UI. Once you've left `ingestion/` + `processing/`'s long-lived loop running long enough (step 5d: ~10 min for the first tab, longer for the rest), come back and click through the tabs: real post text (not a spinner, not the empty state) in *any* one tab means the whole chain — ingestion → processing → api → web — is live. `science_technology` fills first; `arts_culture` (the default tab) lags and `food_dining` may stay empty, so don't judge by the tab that opens.
+Open `http://localhost:5173`. `web/` shows a single unfiltered feed (no category tabs) — real post text (not a spinner, not the empty state) means the whole chain — ingestion → processing → api → web — is live.
 
 ## Lightweight-by-default settings
 
@@ -163,7 +161,6 @@ Bluesky Jetstream and Mastodon's public timelines are always-live, unauthenticat
 - **`DATABASE_URL is required`** (from `ingestion`/`api`) — the service's *own* `.env` (`ingestion/.env`/`api/.env`, not a root `.env`) wasn't created; see step 4.
 - **`missing required env vars: DATABASE_URL, REDIS_URL`** (from `processing`) — same, for `processing/.env`.
 - **No rows appearing in `raw_posts` after a couple of minutes** — expected occasionally; `BLUESKY_SAMPLE_RATE` is probabilistic and Mastodon only polls every 30s. Give it longer, or temporarily bump the sample rate.
-- **A category tab shows "No posts yet" even though `processing` ran successfully** — expected, see step 3's caveat: the keyword-taxonomy fallback categorizes only ~3% of posts. Confirm the stack works with the no-`category` feed (`curl -s localhost:3000/v1/feed`) instead, and if you want the tabs populated, leave `ingestion/` + `processing/`'s long-lived loop running 10–30+ min (step 5d). `select category, count(*) from processed_posts where rank_score is not null group by category;` in Studio shows what's landed where so far.
 - **Studio's `public` schema is empty right after `supabase start`** — a migration failed partway; check the CLI's own console output, or `supabase db reset` to re-apply everything from scratch.
 
 ## Also see

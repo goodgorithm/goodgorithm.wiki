@@ -1,6 +1,6 @@
 # Categorization
 
-How a post gets assigned one of the 4 categories (`science_technology`, `arts_culture`, `food_dining`, `diaries_daily_life`) that `/feed`'s `?category=` param filters on. This page covers the *mechanism* — `processing/src/pipeline_stages/category_model.py` and `taxonomy.py`. See `CLAUDE.md`'s Category filtering section for why these are the categories, and for the current state of `?category=`'s consumers (no shipped `web/` UI filters on it today).
+How a post gets assigned one of the 4 categories (`science_technology`, `arts_culture`, `food_dining`, `diaries_daily_life`), stored on `processed_posts.category`. This page covers the *mechanism* — `processing/src/pipeline_stages/category_model.py` and `taxonomy.py`. See `CLAUDE.md`'s Category filtering section for why these are the categories; the category isn't exposed via the API today.
 
 ## Two paths, one process-wide choice
 
@@ -38,7 +38,7 @@ The pipeline's TF-IDF `top_terms` (see [Topicality](Topicality)) are unigrams on
 
 ## Scoring and tie-break
 
-For each of the 4 categories, `categorize()` sums term hits and phrase hits into one integer score. The category with the highest score wins; a tie is broken by `CATEGORY_PRIORITY`'s fixed order (roughly: how much a category benefits from unambiguous vocabulary vs. common words that could plausibly appear elsewhere). A post that scores zero across every category returns `None` — expected for a large share of posts, not a bug; `None` just means this post doesn't show up under any `?category=` filter.
+For each of the 4 categories, `categorize()` sums term hits and phrase hits into one integer score. The category with the highest score wins; a tie is broken by `CATEGORY_PRIORITY`'s fixed order (roughly: how much a category benefits from unambiguous vocabulary vs. common words that could plausibly appear elsewhere). A post that scores zero across every category returns `None` — expected for a large share of posts, not a bug.
 
 ## Tokenization and a known ONNX numerical-fidelity gap
 

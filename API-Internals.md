@@ -70,7 +70,7 @@ The `/feed` handler: validates the query string, fetches one extra row beyond `l
 
 ### Schema-level validation, not hand-rolled checks
 
-`limit`/`category` are validated by Fastify's AJV integration via `feedQuerySchema`, not manual `if` checks in the handler — an out-of-range `limit` or an unrecognized `category` value never reaches the handler body at all, returning a `400` before `fetchFeed` (or anything else) runs. `category`'s `enum` is `CATEGORIES` itself (from `types.ts`), so the valid-category list only ever needs to change in one place.
+`limit` is validated by Fastify's AJV integration via `feedQuerySchema`, not a manual `if` check in the handler — an out-of-range value never reaches the handler body at all, returning a `400` before `fetchFeed` (or anything else) runs. The schema has no `additionalProperties: false`, so an unrecognized query param (e.g. a client still sending the removed `category` filter) is silently ignored rather than rejected.
 
 ### The "fetch one extra row" pagination trick
 
@@ -94,10 +94,6 @@ The `/health` handler: an actual `checkDatabaseConnection()` call (see [db.ts](A
 The canonical shapes `api/`'s HTTP responses actually return — every route/parsing module imports these instead of defining them inline. See CLAUDE.md's `api/` ↔ `web/` contract section for the mechanism that keeps `web/`'s copy (`web/src/api/types.generated.ts`) in sync: it's generated from this file by `scripts/sync-api-types.mjs`, comments included, not hand-duplicated — **run that script after touching this file**, or CI's `web-tests` job will catch the drift and fail.
 
 `FeedRow` (in [db.ts](API-Internals#dbts)) and `FeedPost` (here) are deliberately separate types for the same conceptual post — see that section for why.
-
-### What happens when `CATEGORIES` and the DB disagree
-
-`CATEGORIES` is hand-duplicated in three independently-deployable places (`processing/src/pipeline_stages/taxonomy.py`, this file, and `web/`'s generated mirror of it) — see CLAUDE.md's Category taxonomy section for why there's no DB `CHECK` constraint tying them together. The practical effect for this file specifically: `Category` is a TypeScript union of the current 4 values, but nothing stops `processed_posts.category` from holding a value outside that set (a new category `processing/` starts writing before `api/`'s copy of `CATEGORIES` is updated, for instance) — such a row still flows straight through an unfiltered `/feed` response with no crash, since there's no output-side schema check. It only becomes visible as an error when that value is used in a `?category=` *filter* — `feedQuerySchema`'s AJV `enum` (see [feed.ts](API-Internals#routesfeedts)) correctly 400s a category it doesn't recognize yet.
 
 ## `pagination.ts`
 

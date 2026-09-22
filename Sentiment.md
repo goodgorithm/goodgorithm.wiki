@@ -2,7 +2,7 @@
 
 Content-derived sentiment score for a post, in `[-1, 1]`. Two paths: a trained CNN (loaded from R2, exported to ONNX) if available, [VADER](https://ojs.aaai.org/index.php/ICWSM/article/view/14550) (a rule-based lexicon) if not — see the [Algorithm](Algorithm) page's Sentiment section for the CNN's architecture and training data, and the `release-sentiment-model` skill for training/publishing a new version. This page covers the *mechanism*; implementation lives in `processing/src/pipeline_stages/sentiment.py`.
 
-`sentiment_score` is computed and stored on every post, and exposed via `/v1/feed`, but it isn't a `base_score` input — the [Quality Classifier](Quality-Classifier) judges overall substance directly rather than being handed a separate positivity signal to combine. It stays computed because the shipped Android app's frozen API contract still requires the field.
+`sentiment_score` is computed and stored on every post, but isn't a `base_score` input — the [Quality Classifier](Quality-Classifier) judges overall substance directly rather than being handed a separate positivity signal to combine — and isn't exposed via `/v1/feed`; nothing downstream of `processing/` reads it today.
 
 ## Load-once-per-process
 
