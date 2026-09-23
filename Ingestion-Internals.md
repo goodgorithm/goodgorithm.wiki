@@ -10,6 +10,10 @@ The process entrypoint: guards on `DATABASE_URL` being set, starts all three ing
 
 `process.on("unhandledRejection", ...)`/`process.on("uncaughtException", ...)` — both log with full context, then exit. The global crash backstop is defense-in-depth: every async call site in `bluesky.ts`/`blueskyLabels.ts`/`mastodon.ts` already has a local try/catch (`blueskyLabels.ts`'s `safeConnect()` wrapper exists specifically to avoid an unhandled rejection on its async `connect()`), so it only matters for a future gap. It exists to crash loudly and log clearly, not to run past an unplanned error — matching `processing/`'s own "an uncaught failure should crash loudly" stance for its Postgres calls (see CLAUDE.md's Service resilience section).
 
+## `createdAt.ts` — capping future timestamps
+
+`capCreatedAt(declared, observed)` returns the earlier of the source's declared timestamp and our own observed time, and is what both paths write to `raw_posts.created_at`: `bluesky.ts` passes `record.createdAt` and the Jetstream event's `time_us` (when the event passed through the firehose, the closest equivalent to the AppView's `indexedAt`); `mastodon.ts` passes `status.created_at` and the poll's response time. This mirrors Bluesky's own `sortAt = min(createdAt, indexedAt)`. Bluesky's `createdAt` is client-declared and never overridden by the PDS, and a federated Mastodon status carries its origin server's clock, so both can be in the future. `created_at` drives `processing/`'s recency decay and 24h retention, so an uncapped future value would keep full recency until its claimed time and never be cleaned up. No grace window: a declared time even seconds ahead is replaced by the observed time. A backdated value is kept as-is, and a missing or unparseable one falls back to the observed time. The original declared value stays in `raw_json`.
+
 ## Connection/poll state tracking
 
 This state exists purely to feed the status endpoint below — each module's actual ingestion logic is unchanged, only what it additionally records.

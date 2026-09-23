@@ -18,6 +18,8 @@ Two independent, always-on consumers write into a single `raw_posts` table, each
 
 Neither path touches an authenticated endpoint or a paid API.
 
+A post's timestamp is the earlier of the time its source declares and the time we observed it — the same rule Bluesky's own app uses. A Bluesky post's declared time is set by the posting client, and a federated Mastodon post's by its origin server, so either can be in the future. Capping it means a post can never claim more recency than a genuinely new one, and never outlives the 24-hour retention window below.
+
 ## 2. Political screening
 
 A TF-IDF + logistic-regression classifier and a separate nearest-centroid signal over word embeddings each independently score how likely a post is to be political, right after content/language filtering and before dedup — a post this stage excludes never spends the downstream compute. Only when **both** clear their own threshold is the post hard-excluded — a deliberately strict pairing, since exclusion here is irreversible and invisible to the user. A post the exclude gate doesn't catch is left at full rank — the classifier's score is persisted for audit, but nothing currently devalues `base_score` off it. See the [Political Content Detection](Political-Content-Detection) page for the full mechanics.
@@ -87,7 +89,7 @@ Every time a version is promoted to production, its weights are also mirrored to
 
 ## Data retention
 
-Both Postgres and Redis retain the last 24 hours of posts and pipeline state — an alpha-stage cap to limit storage growth, not a correctness requirement.
+Both Postgres and Redis retain the last 24 hours of posts and pipeline state — an alpha-stage cap to limit storage growth, not a correctness requirement. Age is measured from a post's capped timestamp (see Ingestion above), so every post leaves within 24 hours of when we first saw it.
 
 ## What's deliberately excluded
 
