@@ -23,8 +23,8 @@ nothing else changes.
 - **`"none"`** — an ordinary post, unaffected.
 - **`"pending"`** — a genuine reply/quote. The post is *kept*, not excluded — it's
   written with `context_status = 'pending'` and `quality_score = NULL` and continues
-  through the rest of `run_cycle` (dedup, bot filter, entity extraction)
-  exactly like an ordinary post; only its `quality_score`/`base_score` are held back
+  through the rest of `run_cycle` (dedup, entity extraction, thumbnail resolution,
+  bot filter) exactly like an ordinary post; only its `quality_score`/`base_score` are held back
   until `resolve_context()` resolves its target. `quality_score = NULL` deliberately
   sinks it to the bottom of ranking — `compute_base_score`'s existing model-outage
   fail-open path already returns `0.0` for a `NULL` `quality_score`, so no new
