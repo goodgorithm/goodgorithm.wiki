@@ -30,7 +30,7 @@ There's no `docker-compose.yml` in this repo — Postgres comes from `supabase s
 |---|---|---|
 | Local Postgres (`supabase start`) | 54322 | The one DB port the app actually talks to. |
 | Local Supabase Studio | 54323 | A web UI for browsing tables — the easiest way to check your data, no `psql` needed. |
-| Local Redis (Valkey container) | 6379 | `processing/`'s dedup/bot-filter/topicality state. |
+| Local Redis (Valkey container) | 6379 | `processing/`'s dedup/bot-filter state. |
 | `ingestion/` status server | 8080 | `curl localhost:8080/health` |
 | `processing/` status server | 8081 | `curl localhost:8081/health` — only bound when `processing/` runs as the long-lived loop (not `--once`). Defaults to `8080`, which collides with `ingestion/`; step 4 sets `PORT=8081` in `processing/.env` to avoid it. |
 | `api/` | 3000 | `curl localhost:3000/v1/feed` |
@@ -68,9 +68,7 @@ docker run -d --name goodgorithm-valkey -p 6379:6379 valkey/valkey:8-alpine
 
 ## 3. R2 — skip it
 
-Leave `R2_MODELS_ACCOUNT_ID`/`R2_MODELS_ACCESS_KEY_ID`/`R2_MODELS_SECRET_ACCESS_KEY`/`R2_MODELS_BUCKET_NAME` unset in `processing/.env`. `config.r2_configured()` gates this cleanly — with it unset, `processing/` falls back to VADER for sentiment and a keyword taxonomy for category, both already-shipped, fully-supported paths (see the [Sentiment](Sentiment) and [Categorization](Categorization) pages), not a degraded hack. The trade-off: you're not exercising the real trained CNN/classifier locally. If you specifically need to, see the `release-sentiment-model`/`release-category-classifier` skills — that's a separate, occasional workflow, not part of ordinary local dev.
-
-Neither `sentiment_score` nor `category` is exposed via the API, so their classification quality doesn't affect any local-dev checkpoint below — the feed fills the same way regardless of which fallback path scored a post.
+Leave `R2_MODELS_ACCOUNT_ID`/`R2_MODELS_ACCESS_KEY_ID`/`R2_MODELS_SECRET_ACCESS_KEY`/`R2_MODELS_BUCKET_NAME` unset in `processing/.env`. `config.r2_configured()` gates this cleanly — with it unset, the political and quality classifiers never load and fail open, the same path a production model outage takes (see the [Political Content Detection](Political-Content-Detection) and [Quality Classifier](Quality-Classifier) pages): nothing is excluded on political or quality grounds, and every post's `quality_score` is `NULL`, so `base_score` is `0.0` and feed order comes from MMR's diversity term alone. The feed still fills, so every checkpoint below still works. The trade-off: you're not exercising the real classifiers locally. If you specifically need to, set the `R2_MODELS_*` vars to credentials with read access to `goodgorithm-models`.
 
 ## 4. Wiring `.env` per service
 
@@ -117,7 +115,7 @@ Watch the logs for `inserted N posts` lines from Mastodon (these show up within 
 ```bash
 cd processing && uv sync && uv run python src/main.py --once
 ```
-This runs one full pass of everything `processing/`'s loop does — `run_cycle` itself (content/language/context filtering → political screening → quality screening, the hard-exclude gate whose surviving score becomes `base_score` → dedup → topicality → category/sentiment scoring → thumbnail resolution → a final per-post pass that computes bot score and `base_score`) followed by moderation recheck, reply/quote context resolution, and finally the ranking pass that actually sets `rank_score` — and exits, rather than looping. The right tool for "run once, inspect, repeat" local testing, rather than tuning the long-lived loop's interval. Checkpoint: the console log shows `processed N posts` and (once there's enough of a backlog) `refreshed rankings for N posts` with no errors; in Studio, `processed_posts` gains rows with `rank_score` set, `sentiment_method = vader_v1`, `category_method = keyword_v1` (both expected without R2 — see step 3). Run `--once` a few more times (ingestion keeps accumulating backlog in the background) if the first pass has nothing eligible yet — a single small batch often won't have enough volume for `refresh_rankings` to do anything interesting.
+This runs one full pass of everything `processing/`'s loop does — `run_cycle` itself (content/language/context filtering → political screening → quality screening, the hard-exclude gate whose surviving score becomes `base_score` → dedup → entity extraction → thumbnail resolution → a final per-post pass that computes bot score and `base_score`) followed by moderation recheck, reply/quote context resolution, and finally the ranking pass that actually sets `rank_score` — and exits, rather than looping. The right tool for "run once, inspect, repeat" local testing, rather than tuning the long-lived loop's interval. Checkpoint: the console log shows `processed N posts` and (once there's enough of a backlog) `refreshed rankings for N posts` with no errors; in Studio, `processed_posts` gains rows with `rank_score` set, `quality_method` `NULL` (expected without R2 — see step 3). Run `--once` a few more times (ingestion keeps accumulating backlog in the background) if the first pass has nothing eligible yet — a single small batch often won't have enough volume for `refresh_rankings` to do anything interesting.
 
 `--once` deliberately does not start `processing/`'s status server, so it never touches port 8081. If you instead run the long-lived loop (`uv run python src/main.py`, no flag), it binds `PORT` — step 4's `processing/.env` sets that to `8081`; without it the loop dies on `OSError: [Errno 48] Address already in use` because `ingestion/` already holds the `8080` default.
 
@@ -144,7 +142,7 @@ Open `http://localhost:5173`. `web/` shows a single unfiltered feed (no category
 | `PROCESSING_BATCH_SIZE` | `100` | `20` | a local session accumulates only a small backlog; keeps `--once`'s output readable |
 | `PROCESSING_INTERVAL_SECONDS` | `600` | `60` | only relevant if you drop `--once` for the long-lived loop; a dev session wants faster iteration, not staging's cost-driven cadence |
 
-Leave everything else — dedup/bot-filter/topicality/ranking tuning, Redis capacity limits, heartbeat URLs — at its default. Those are validated production behavior; changing them locally means testing a different algorithm than what's actually live, which defeats the point.
+Leave everything else — dedup/bot-filter/ranking tuning, Redis capacity limits, heartbeat URLs — at its default. Those are validated production behavior; changing them locally means testing a different algorithm than what's actually live, which defeats the point.
 
 ## What can't be made local
 

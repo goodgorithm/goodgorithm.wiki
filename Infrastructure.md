@@ -9,10 +9,10 @@ This is a description of our setup, not a tutorial guaranteed to reproduce it ex
 The pipeline is five distinct workloads, not one:
 
 1. **Ingestion** — a long-lived process consuming the Bluesky Jetstream WebSocket, plus periodic Mastodon polling. Needs an always-on process, not serverless/request-triggered compute.
-2. **Processing pipeline** — political and quality screening (a trained classifier's quality score is what actually drives ranking), deduplication, bot filtering, topic detection (its extracted entities also feed the ranking pass's diversity check), and sentiment/category scoring (computed and shown per post, not used in ranking). CPU-bound at inference time; runs as its own long-lived service.
+2. **Processing pipeline** — political and quality screening (a trained classifier's quality score is what actually drives ranking), deduplication, bot filtering, and diversity-aware ranking. CPU-bound at inference time; runs as its own long-lived service.
 3. **API / backend** — serves the ranked feed to the app. A standard stateless, read-only HTTP service.
 4. **Web frontend** — a PWA that consumes the API's `/feed` endpoint. Static assets, no server component of its own.
-5. **ML training** — periodic (not continuous) fine-tuning of the sentiment model as language and labels shift. The only piece that benefits from a GPU, and only in short bursts.
+5. **ML training** — periodic (not continuous) retraining of the political and quality classifiers as language and labels shift. Run manually, not as a deployed service.
 
 ## Components, and why we chose them
 
@@ -30,7 +30,7 @@ Stores post metadata and computed scores. We chose a managed Postgres provider w
 
 ### Cache / counters — Redis (self-hosted Valkey on Railway)
 
-A self-hosted Valkey instance, running as its own Railway service on the same private network as the ingestion/processing/API services, holds sliding-window counters used for burst/topicality detection, plus dedup signature lookups and bot-filter velocity tracking. All of it is ephemeral, TTL'd state — Postgres holds every durable result, Redis is disposable, so the lack of managed backups/HA on this instance is a non-issue.
+A self-hosted Valkey instance, running as its own Railway service on the same private network as the ingestion/processing/API services, holds dedup signature lookups and bot-filter velocity/self-duplication tracking. All of it is ephemeral, TTL'd state — Postgres holds every durable result, Redis is disposable, so the lack of managed backups/HA on this instance is a non-issue.
 
 ### Object storage — Cloudflare R2
 
@@ -46,9 +46,9 @@ Runs the always-on ingestion, processing, and API services, each independently d
 
 Serves the PWA frontend. Workers rather than Cloudflare Pages, even though Pages is the more common choice for a static site, so that deploys stay CI-driven like every other service in this project rather than relying on Pages' dashboard-based git integration.
 
-### ML training compute — Colab / Kaggle free-tier GPU
+### ML training compute — Colab / Kaggle or local
 
-The sentiment model is small (a handful of convolutional layers over short social-media text), so periodic fine-tuning runs comfortably on free-tier GPU notebook quotas rather than needing dedicated, always-on GPU infrastructure. Production inference (scoring incoming posts in real time) runs on CPU — it never needs a GPU at all.
+Every model is small, classical ML (TF-IDF + logistic regression, a nearest-centroid over pretrained word embeddings), so training runs on CPU in minutes — in a free-tier notebook or any local Python environment, with no dedicated training infrastructure. Production inference (scoring incoming posts in real time) runs on CPU too.
 
 ### Source control & docs — GitHub
 
@@ -68,14 +68,14 @@ Roughly, in order:
 4. Deploy a self-hosted Redis or Valkey instance (we run Valkey on Railway, alongside the app services) for counters and dedup caching.
 5. Create an always-on host for the ingestion/processing/API services (we use Railway), with separate staging and production environments for each.
 6. Set up a GitHub repo and connect it to your host for git-based deploys.
-7. Use a free-tier GPU notebook environment (Colab or Kaggle) for periodic model fine-tuning; everything else runs on CPU.
+7. Use a notebook environment (Colab, Kaggle, or local Jupyter) for periodic model retraining; everything runs on CPU.
 8. Wire service credentials into your host's environment variables — see `.env.example` in the repo for the variable names required. Actual values are never committed to the repo, and account-specific details (IDs, connection strings, pricing tier) aren't published here either.
 
 ## What we deliberately didn't build
 
 No paid data APIs and no authenticated scraping — Bluesky Jetstream and Mastodon public timelines are unauthenticated by design. This limits which sources we can pull from, but keeps the project reproducible without paid access or special agreements.
 
-No large, always-on GPU infrastructure — ranking and inference run on CPU; training is periodic and small enough for free-tier GPU quotas.
+No GPU infrastructure — training, ranking, and inference all run on CPU; training is periodic and small.
 
 Ranking never reads engagement signals — likes, reposts, replies, follower counts — from the source platform. That's an architectural constraint enforced by what data the pipeline even collects, not just a stated policy. See the [Mission](Mission) page for more on why.
 

@@ -7,5 +7,5 @@ Real values are never committed anywhere — they're set per-service, per-enviro
 One page per service:
 
 - **[Configuration: ingestion](Configuration-Ingestion)** — the Jetstream sample rate, reconnect backoff, Mastodon instance list and poll cadence, label-stream kill switch, heartbeat.
-- **[Configuration: processing](Configuration-Processing)** — the largest set, grouped by concern: DB pool and batch sizes, Redis capacity guard, trained-model pinning, cycle cadences, the moderation/author-resolution/network-detection throttles, and the per-stage tuning summaries (ranking, dedup, bot filter, topicality, …).
+- **[Configuration: processing](Configuration-Processing)** — the largest set, grouped by concern: DB pool and batch sizes, Redis capacity guard, trained-model pinning, cycle cadences, the moderation/author-resolution/network-detection throttles, and the per-stage tuning summaries (ranking, dedup, bot filter, …).
 - **[Configuration: api](Configuration-Api)** — DB pool, health-check timeout, feed `?limit=` bounds, rate limiting, the commit-SHA vars.

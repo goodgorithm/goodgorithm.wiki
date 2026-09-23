@@ -26,7 +26,6 @@ This service has grown the most variables of the three, so they're grouped by co
 - [Data retention](#data-retention)
 - [Deduplication](#deduplication)
 - [Bot Filter](#bot-filter)
-- [Topicality](#topicality)
 
 ## Core service
 
@@ -36,7 +35,7 @@ Postgres connection string. Checked by `config.validate()` before the service st
 
 ### `REDIS_URL` (required)
 
-Connection string (standard `redis://` protocol) for the self-hosted Valkey instance running as its own Railway service on the private network. Every ephemeral/TTL'd piece of state this service keeps — dedup's LSH bands and MinHash signatures, bot-filter's velocity/self-dup tracking, topicality's entity-burst counters — lives here; Postgres holds every durable result.
+Connection string (standard `redis://` protocol) for the self-hosted Valkey instance running as its own Railway service on the private network. Every ephemeral/TTL'd piece of state this service keeps — dedup's LSH bands and MinHash signatures, bot-filter's velocity/self-dup/template tracking — lives here; Postgres holds every durable result.
 
 ## Database
 
@@ -72,9 +71,9 @@ The `COUNT` hint passed to Redis's `SCAN` when clearing expendable keys — how 
 
 ### `REDIS_GUARD_MEMORY_SAMPLE_SIZE` (optional, default `2000`)
 
-How many real keys `estimate_used_memory_bytes()` samples via `MEMORY USAGE` (from one unfiltered `SCAN` batch, all pipelined into a single round trip — same discipline as `dedup.py`/`bot_filter.py`/`topicality.py`) to compute a fresh bytes-per-key average each check, multiplied by `DBSIZE` for the total estimate. Used instead of reading Redis's own `INFO memory` `used_memory` figure — untested against the self-hosted instance's own reporting, so this stays the approach for now regardless; switching to `INFO memory` directly is optional future work, not assumed here.
+How many real keys `estimate_used_memory_bytes()` samples via `MEMORY USAGE` (from one unfiltered `SCAN` batch, all pipelined into a single round trip — same discipline as `dedup.py`/`bot_filter.py`) to compute a fresh bytes-per-key average each check, multiplied by `DBSIZE` for the total estimate. Used instead of reading Redis's own `INFO memory` `used_memory` figure — untested against the self-hosted instance's own reporting, so this stays the approach for now regardless; switching to `INFO memory` directly is optional future work, not assumed here.
 
-A small sample risks badly undercounting the true average on a skewed keyspace: `lsh:band:*` alone can outnumber `mh:*` 5.6:1 (611,301 vs. 109,114 keys, in one measured snapshot), and both are a small minority of the full keyspace once `botvel:*`/`tmpl:*`/`cluster:*:authors`/`burst:entity:*` are counted — a random sample that small can easily draw few or no `mh:*` keys (the heaviest payload type). Pipelining the `MEMORY USAGE` calls is what keeps a sample this large cheap enough to run every cycle.
+A small sample risks badly undercounting the true average on a skewed keyspace: `lsh:band:*` alone can outnumber `mh:*` 5.6:1 (611,301 vs. 109,114 keys, in one measured snapshot), and both are a small minority of the full keyspace once `botvel:*`/`tmpl:*`/`cluster:*:authors` are counted — a random sample that small can easily draw few or no `mh:*` keys (the heaviest payload type). Pipelining the `MEMORY USAGE` calls is what keeps a sample this large cheap enough to run every cycle.
 
 This check runs on its own throttle (`REDIS_GUARD_INTERVAL_SECONDS`, default 30s) rather than every loop iteration — Redis usage is driven by steady write volume, not something that spikes meaningfully within a few seconds, so checking more often than that buys no real safety margin, just extra Redis request volume.
 
@@ -82,19 +81,11 @@ This check runs on its own throttle (`REDIS_GUARD_INTERVAL_SECONDS`, default 30s
 
 ### `R2_MODELS_ACCOUNT_ID` / `R2_MODELS_ACCESS_KEY_ID` / `R2_MODELS_SECRET_ACCESS_KEY` / `R2_MODELS_BUCKET_NAME` (optional, all four or none)
 
-Cloudflare R2 credentials for the trained-model registry (sentiment CNN, category classifier, political classifier, political-centroid signal, quality classifier), pointing at the `goodgorithm-models` bucket — a separate set from `R2_CORPUS_*`. Absence just means `sentiment.py` falls back to VADER, `category_model.py` falls back to `taxonomy.py`'s keyword matcher, and `political_model.py`/`political_centroid.py`/`quality_model.py` simply have no score to offer (no fallback for any of them) — it should never block the rest of the service from starting.
+Cloudflare R2 credentials for the trained-model registry (political classifier, political-centroid signal, quality classifier), pointing at the `goodgorithm-models` bucket — a separate set from `R2_CORPUS_*`. Absence just means `political_model.py`/`political_centroid.py`/`quality_model.py` have no score to offer and fail open (no fallback for any of them) — it should never block the rest of the service from starting.
 
-### `SENTIMENT_MODEL_VERSION` / `CATEGORY_MODEL_VERSION` (optional)
+### `POLITICAL_MODEL_VERSION` / `POLITICAL_CENTROID_MODEL_VERSION` / `QUALITY_MODEL_VERSION` (optional)
 
-Pins the exact model version to load instead of resolving R2's `latest.json` pointer — used for a controlled rollout or a rollback (see the `release-sentiment-model`/`release-category-classifier` skills). Unset resolves to whatever's currently marked latest.
-
-### `POLITICAL_MODEL_VERSION` / `POLITICAL_CENTROID_MODEL_VERSION` (optional)
-
-Same pinning mechanism as `SENTIMENT_MODEL_VERSION`/`CATEGORY_MODEL_VERSION`, for `political_model.py`'s classifier and `political_centroid.py`'s nearest-centroid signal respectively. See [Political Content Detection](Political-Content-Detection).
-
-### `QUALITY_MODEL_VERSION` (optional)
-
-Same pinning mechanism as `SENTIMENT_MODEL_VERSION`, for `quality_model.py`'s classifier (see the `release-quality-classifier` skill). See [Quality Classifier](Quality-Classifier).
+Pins the exact model version to load instead of resolving R2's `latest.json` pointer — used for a controlled rollout or a rollback (see the `release-quality-classifier` skill). Unset resolves to whatever's currently marked latest. One per model: `political_model.py`'s classifier, `political_centroid.py`'s nearest-centroid signal (see [Political Content Detection](Political-Content-Detection)), and `quality_model.py`'s classifier (see [Quality Classifier](Quality-Classifier)).
 
 ## Text corpus export
 
@@ -345,6 +336,10 @@ MMR's relevance-vs-diversity trade-off weight.
 
 How TF-IDF cosine similarity and entity-overlap similarity combine into MMR's single similarity signal.
 
+### `RELEVANT_ENTITY_LABELS` (optional, default `PERSON,ORG,GPE,LOC,FAC,EVENT,NORP,WORK_OF_ART`)
+
+Comma-separated spaCy entity labels kept for entity-overlap similarity, excluding calendar/quantity-flavored ones (`DATE`, `CARDINAL`, `MONEY`, etc.). See the [Ranking](Ranking) page's Entity extraction section.
+
 ## Thumbnail resolution
 
 See the [Thumbnail Resolution](Thumbnail-Resolution) page for the SSRF-defense mechanics and full reasoning. **Treat any non-default value as unvalidated.**
@@ -444,35 +439,3 @@ The rolling TTL for template-repeat counters, and same-skeleton repeats from one
 ### `BOT_FILTER_VELOCITY_WEIGHT` / `BOT_FILTER_SELF_DUP_WEIGHT` / `BOT_FILTER_LEXICAL_WEIGHT` / `BOT_FILTER_TEMPLATE_WEIGHT` / `BOT_FILTER_BOT_SCORE_THRESHOLD` (optional, default `0.30` / `0.25` / `0.20` / `0.25` / `0.5`)
 
 How the four components combine into `bot_score`, and the flag-as-bot cutoff.
-
-## Topicality
-
-See the [Topicality](Topicality) page for the algorithm itself and the full reasoning behind each of these — this is a quick-reference summary only. **Treat any non-default value as unvalidated** until re-checked against a real production sample.
-
-### `TOPICALITY_TFIDF_TOP_K` (optional, default `3`)
-
-How many of a post's top TF-IDF-weighted terms are averaged for its salience score. Must be at least 1 (validated at startup).
-
-### `TOPICALITY_LENGTH_NORM_ALPHA` (optional, default `0.3`)
-
-Exponent that discounts a post's raw TF-IDF salience by `token_count ^ ALPHA`, correcting a structural length bias (see the [Topicality](Topicality) page).
-
-### `TOPICALITY_DIVERSITY_PENALTY_GAMMA` (optional, default `0.5`)
-
-Exponent on a further discount by `(token_count / nnz) ^ GAMMA` — catches a long post dominated by one or a few repeated words, which the length discount alone misses (see the [Topicality](Topicality) page).
-
-### `TOPICALITY_MIN_DISTINCT_TERMS` (optional, default `3`)
-
-Distinct-term floor: a post with fewer than this many surviving distinct terms has its topicality scaled by `min(1, nnz / this)` and is denied the entity-burst boost — a near-wordless post (bare hashtag, link plus a word, emoji string) has no topic to score. Must be at least 1 (validated at startup — it's used as a divisor). `nnz >= this` is completely unaffected. See the [Topicality](Topicality) page.
-
-### `TOPICALITY_BURST_THRESHOLD` / `TOPICALITY_BURST_BOOST_WEIGHT` / `TOPICALITY_BURST_TTL_SECONDS` (optional, default `5` / `1.0` / `10800`)
-
-How many mentions within the burst window count as "fully bursting" (must be at least 1 — validated at startup, it's used as a divisor), how much a fully-bursting entity boosts a post's score, and how long the burst window itself is.
-
-### `TOPICALITY_ENTITY_KEY_MAX_LEN` (optional, default `100`)
-
-Redis key truncation length for entity names — spaCy NER can produce long multi-word entity strings with no length bound otherwise.
-
-### `TOPICALITY_RELEVANT_ENTITY_LABELS` (optional, default `PERSON,ORG,GPE,LOC,FAC,EVENT,NORP,WORK_OF_ART`)
-
-Comma-separated spaCy entity labels treated as topic-relevant, excluding calendar/quantity-flavored ones (`DATE`, `CARDINAL`, `MONEY`, etc.).

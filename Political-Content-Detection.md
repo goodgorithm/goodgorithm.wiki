@@ -9,7 +9,7 @@ Two independent signals score a post's likelihood of being political content, bo
 - **`political_model.py`** — a TF-IDF + logistic regression classifier, trained on `cardiffnlp/tweet_topic_multi` plus a hand-labelled political/civic-tone evaluation set, exported to ONNX (`training/political_classifier.ipynb`). R2 prefix `political-classifier`.
 - **`political_centroid.py`** — a nearest-centroid signal: two mean word-vectors (political / non-political), computed from the same hand-labelled evaluation set over `glove-twitter-100` word embeddings (`gensim`), scored by comparing a post's own mean word-vector's cosine similarity to each. R2 prefix `political-centroid`.
 
-Neither has a fallback if its model fails to load — unlike `sentiment.py`/`category_model.py`, there's no cheap keyword-matching equivalent worth building for this. A failed load just means that signal's score stays unavailable for the rest of that process's life.
+Neither has a fallback if its model fails to load — there's no cheap keyword-matching equivalent worth building for this. A failed load just means that signal's score stays unavailable for the rest of that process's life.
 
 `political_exclude.py`'s `is_political_excluded(classifier_score, centroid_score)` hard-excludes a post only when **both** scores clear their own threshold — not either alone. A missing score (either model unloaded) always returns `False`: a fail-open exclude, same discipline as every model-backed stage in this codebase.
 
@@ -17,7 +17,7 @@ Neither has a fallback if its model fails to load — unlike `sentiment.py`/`cat
 
 One operating point: `POLITICAL_EXCLUDE_CLASSIFIER_THRESHOLD` / `POLITICAL_EXCLUDE_CENTROID_THRESHOLD` (default `0.7128` / `0.0058`) — a deliberately strict pairing, since excluding is irreversible and invisible to the user, so both signals have to independently agree. A post either signal doesn't clear is left at full rank — the classifier's score is persisted for audit (`processed_posts.political_score`), but `penalties.py`'s registry has no entry that reads it, so nothing currently devalues `base_score` off it; see the [Penalties](Penalties) page.
 
-Unlike `category_model.py`'s `confidence_threshold` (shipped inside `config.json` alongside the model), both of these are plain env vars — see [Configuration: processing](Configuration-Processing).
+Both of these are plain env vars, not shipped inside `config.json` alongside the model — see [Configuration: processing](Configuration-Processing).
 
 ## Why this doesn't protect civic-warm content
 
@@ -25,13 +25,13 @@ Neither signal measures tone — only topic. A genuinely warm, civic-minded post
 
 ## Model loading and fail-open behavior
 
-Both models load lazily, once per process, on first use (`_load_attempted` gate, same pattern as `sentiment.py`/`category_model.py`). `political_centroid.py`'s load additionally downloads `glove-twitter-100` itself (via `gensim`, from gensim's own remote host, not R2) — a real, accepted cold-start cost on every process restart, separate from the R2 fetch for the two centroid vectors.
+Both models load lazily, once per process, on first use (`_load_attempted` gate, same pattern as `quality_model.py`). `political_centroid.py`'s load additionally downloads `glove-twitter-100` itself (via `gensim`, from gensim's own remote host, not R2) — a real, accepted cold-start cost on every process restart, separate from the R2 fetch for the two centroid vectors.
 
 `POLITICAL_METHOD`/`POLITICAL_MODEL_LOADED_VERSION` and `POLITICAL_CENTROID_METHOD`/`POLITICAL_CENTROID_MODEL_LOADED_VERSION` are `None` until a successful load, then `"tfidf_lr_v1"`/`"nearest_centroid_v1"` plus the resolved R2 version. The classifier's score and method are persisted per-post as `processed_posts.political_score`/`political_method`; the centroid signal's score is used only for the exclude decision and isn't separately persisted anywhere.
 
 ## `/health` reporting
 
-Both signals report into `/health`'s `models` dict, same `{method, version}` shape as `sentiment`/`category` — see the Processing Infrastructure page's `infra/status_server.py` section.
+Both signals report into `/health`'s `models` dict, same `{method, version}` shape as `quality` — see the Processing Infrastructure page's `infra/status_server.py` section.
 
 ## How this evolves
 

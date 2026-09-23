@@ -20,8 +20,8 @@ Ranking uses [Maximal Marginal Relevance](https://doi.org/10.1145/290941.291025)
 
 Here, relevance is `base_score` and `λ` is `RANKING_MMR_LAMBDA` (default `0.7` — weighted toward relevance over diversity). Similarity blends three signals, weighted by `RANKING_SIMILARITY_TFIDF_WEIGHT`/`RANKING_SIMILARITY_ENTITY_WEIGHT`/`RANKING_SIMILARITY_AUTHOR_WEIGHT` (default `0.5`/`0.5`/`10.0`):
 
-- **TF-IDF cosine similarity** — a fresh `TfidfVectorizer` fit per-batch over the windowed pool's own text (sklearn defaults, unlike [Topicality](Topicality)'s deliberately-tuned deviations — this fit only needs to compare posts against each other, not score absolute salience).
-- **Entity Jaccard similarity** — shared-entity overlap between two posts' `entities` lists (the same entities [Topicality](Topicality) extracts).
+- **TF-IDF cosine similarity** — a fresh `TfidfVectorizer` fit per-batch over the windowed pool's own text (sklearn defaults — this fit only needs to compare posts against each other).
+- **Entity Jaccard similarity** — shared-entity overlap between two posts' `entities` lists (see [Entity extraction](#entity-extraction) below).
 - **Author similarity** — `1.0` for any two posts from the same canonical author, `0.0` otherwise (binary, not graded like the two signals above, since account identity either matches or doesn't). This is a *source*-diversity signal, not a content one: two posts from the same prolific author can be about completely different topics — different songs, different stories — and still both be competing for the same discovery opportunity every other source is competing for, which neither TF-IDF nor entity similarity can see. `_similarity_matrix` runs each post's `(source, author_id)` through `bot_filter.py`'s `canonical_account_id` before comparing — see the [Bot Filter](Bot-Filter) page's "Author identity" section for why raw `author_id` isn't safe to use directly (a real account crossposted or federated across several polled Mastodon instances would otherwise look like several different "diverse" authors, undermining the whole point of this signal).
 
   `RANKING_SIMILARITY_AUTHOR_WEIGHT`'s default sits 20x `TFIDF_WEIGHT`/`ENTITY_WEIGHT`'s default deliberately. A source with a genuinely deep reserve of individually high-scoring posts can keep refilling MMR's selection from that reserve once cheaper diverse alternatives run out, unless the same-author penalty is large enough to make even the deepest reserve unattractive — a real news story covered by many different authors doesn't have that dynamic, since its supply is naturally finite, which is why the content-similarity weights don't need the same scale.
@@ -30,7 +30,7 @@ Here, relevance is `base_score` and `λ` is `RANKING_MMR_LAMBDA` (default `0.7` 
 
 ## Why the entity-similarity pass is a sparse matrix multiply
 
-A naive pairwise Jaccard computation is a Python double loop — set operations and function calls for every pair, which is fine for a handful of posts but becomes tens of millions of interpreted operations at real eligible-pool volume, slow and memory-hungry enough to crash the process outright. `_entity_similarity_matrix` computes the same intersection/union math as one sparse matrix multiply instead: build an `n × |vocab|` binary "post mentions entity" matrix `M`, and `M @ M.T` gives every pair's intersection count in a single C-level sparse matmul; union follows from each post's own entity-set size via broadcasting. Same trick in spirit as [Topicality](Topicality)'s `nlp.pipe()` batching — moving repeated per-pair Python work into one vectorized call.
+A naive pairwise Jaccard computation is a Python double loop — set operations and function calls for every pair, which is fine for a handful of posts but becomes tens of millions of interpreted operations at real eligible-pool volume, slow and memory-hungry enough to crash the process outright. `_entity_similarity_matrix` computes the same intersection/union math as one sparse matrix multiply instead: build an `n × |vocab|` binary "post mentions entity" matrix `M`, and `M @ M.T` gives every pair's intersection count in a single C-level sparse matmul; union follows from each post's own entity-set size via broadcasting. Same trick in spirit as entity extraction's `nlp.pipe()` batching — moving repeated per-pair Python work into one vectorized call.
 
 ## Why there's a candidate-pool size cap on top of the time window
 
@@ -42,6 +42,12 @@ The time window (`RANKING_MMR_WINDOW_HOURS`) bounds the eligible pool by *time*,
 
 Textbook greedy MMR recomputes, for every remaining candidate on every round, its max similarity to everything already selected — another `O(n²)` pure-Python hot spot alongside the entity-similarity loop above. `rank_posts` instead tracks a running `max_sim_to_selected` vector, updated with one vectorized `np.maximum` per round against the newly-selected post's similarity column — each round's per-candidate max-similarity-to-selected is maintained incrementally rather than recomputed from scratch.
 
+## Entity extraction
+
+`RankablePost.entities` comes from `processing/src/pipeline_stages/entities.py`, run once per `run_cycle` batch and persisted to `processed_posts.entities`. [spaCy](https://spacy.io)'s `en_core_web_sm` named-entity recognizer runs over the whole batch in one `nlp.pipe()` call, with the parser/tagger/attribute_ruler/lemmatizer disabled since only `doc.ents` is read. Only `RELEVANT_ENTITY_LABELS` are kept — spaCy's calendar/quantity labels (`DATE`, `CARDINAL`, `MONEY`, `PERCENT`, etc.) are common but rarely say what a post is about. Entities are lowercased and deduped within a post; a URL span NER mis-tags as an entity is dropped.
+
+Text goes through `util/text_normalize.py`'s `split_camel_hashtags` first — not the full `normalize_text()`, which lowercases away the casing NER needs to recognize proper nouns — so `#TomHanks #MerylStreep` yields two entities rather than one opaque glued token. The split inserts `". "` rather than a bare space: without a sentence boundary, adjacent former-hashtags glue into one garbage multi-word entity.
+
 ## Parameters
 
 **Treat any non-default value as unvalidated** until re-checked against real production data — none of these have had the same tuning-pass rigor as [Deduplication](Deduplication)'s or [Bot Filter](Bot-Filter)'s parameters.
@@ -52,6 +58,7 @@ Textbook greedy MMR recomputes, for every remaining candidate on every round, it
 - **`RANKING_MMR_CANDIDATE_POOL_SIZE`** (default `2000`) — the size-based cap described above.
 - **`RANKING_MMR_LAMBDA`** (default `0.7`) — MMR's relevance/diversity trade-off.
 - **`RANKING_SIMILARITY_TFIDF_WEIGHT`** / **`RANKING_SIMILARITY_ENTITY_WEIGHT`** (default `0.5`/`0.5`) — how the two content-similarity signals combine.
+- **`RELEVANT_ENTITY_LABELS`** (default `PERSON,ORG,GPE,LOC,FAC,EVENT,NORP,WORK_OF_ART`) — comma-separated spaCy entity labels kept for entity similarity.
 - **`RANKING_SIMILARITY_AUTHOR_WEIGHT`** (default `10.0`) — how strongly same-author posts count as "similar" for MMR's diversity penalty. Deliberately much larger than `TFIDF_WEIGHT`/`ENTITY_WEIGHT` — see the "MMR, briefly" section above for why. See [Content Policy](Content-Policy)'s source-diversity section for why this exists as a goal, not just a mechanism.
 
 See the [Penalties](Penalties) page for `penalty_multiplier`'s own (audit-only) parameters — they don't affect anything on this page.
