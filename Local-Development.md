@@ -8,7 +8,7 @@ For per-service install/run/test commands once everything's wired up, see `CLAUD
 - [What you'll end up running](#what-youll-end-up-running)
 - [1. Local Postgres (Supabase CLI)](#1-local-postgres-supabase-cli)
 - [2. Local Redis (Valkey)](#2-local-redis-valkey)
-- [3. R2 — skip it](#3-r2--skip-it)
+- [3. Models — no R2, optionally the real models locally](#3-models--no-r2-optionally-the-real-models-locally)
 - [4. Wiring `.env` per service](#4-wiring-env-per-service)
 - [5. Order of operations, with checkpoints](#5-order-of-operations-with-checkpoints)
 - [Lightweight-by-default settings](#lightweight-by-default-settings)
@@ -66,9 +66,23 @@ docker run -d --name goodgorithm-valkey -p 6379:6379 valkey/valkey:8-alpine
 
 **Checkpoint**: `docker exec goodgorithm-valkey valkey-cli ping` → `PONG`.
 
-## 3. R2 — skip it
+## 3. Models — no R2, optionally the real models locally
 
-Leave `R2_MODELS_ACCOUNT_ID`/`R2_MODELS_ACCESS_KEY_ID`/`R2_MODELS_SECRET_ACCESS_KEY`/`R2_MODELS_BUCKET_NAME` unset in `processing/.env`. `config.r2_configured()` gates this cleanly — with it unset, the political and quality classifiers never load and fail open, the same path a production model outage takes (see the [Political Content Detection](Political-Content-Detection) and [Quality Classifier](Quality-Classifier) pages): nothing is excluded on political or quality grounds, and every post's `quality_score` is `NULL`, so `base_score` is `0.0` and feed order comes from MMR's diversity term alone. The feed still fills, so every checkpoint below still works. The trade-off: you're not exercising the real classifiers locally. If you specifically need to, set the `R2_MODELS_*` vars to credentials with read access to `goodgorithm-models`.
+Leave every `R2_MODELS_*` var unset in `processing/.env` — local dev doesn't need the private bucket. That leaves two options:
+
+- **No models (the default).** With no model source configured, the political and quality classifiers never load and fail open, the same path a production model outage takes (see the [Political Content Detection](Political-Content-Detection) and [Quality Classifier](Quality-Classifier) pages): nothing is excluded on political or quality grounds, and every post's `quality_score` is `NULL`, so `base_score` is `0.0` and feed order comes from MMR's diversity term alone. The feed still fills, so every checkpoint below still works — but local ranking says nothing about production's.
+- **The real models, from a local directory.** Every live model version is published as a public GitHub Release, so no credentials are needed. From `processing/`:
+  ```bash
+  uv run python scripts/fetch_local_models.py
+  ```
+  This fills the gitignored repo-root `models/` directory with the newest release of each model (`--version quality-classifier=v1` pins one), laid out like the R2 bucket, and is safe to re-run. Then add to `processing/.env` (step 4):
+  ```
+  LOCAL_MODELS_DIR=../models
+  GENSIM_DATA_DIR=../models/gensim-data
+  ```
+  `GENSIM_DATA_DIR` keeps the political centroid's word embeddings (~390MB, downloaded by gensim on the first run) inside the repo instead of `~/gensim-data`. Setting `LOCAL_MODELS_DIR` together with any `R2_MODELS_*` var makes `processing/` refuse to start.
+
+  **Checkpoint**: the first `processing/` run logs `loaded quality classifier v1 (LocalDirModelStore)` (and the same for the political classifier and centroid), and new `processed_posts` rows carry `quality_method = tfidf_lr_v1` and a non-zero `base_score`. The long-lived loop's `/health` shows `"models_source": "local"`.
 
 ## 4. Wiring `.env` per service
 
@@ -115,7 +129,7 @@ Watch the logs for `inserted N posts` lines from Mastodon (these show up within 
 ```bash
 cd processing && uv sync && uv run python src/main.py --once
 ```
-This runs one full pass of everything `processing/`'s loop does — `run_cycle` itself (content/language/context filtering → political screening → quality screening, the hard-exclude gate whose surviving score becomes `base_score` → dedup → entity extraction → thumbnail resolution → a final per-post pass that computes bot score and `base_score`) followed by moderation recheck, reply/quote context resolution, and finally the ranking pass that actually sets `rank_score` — and exits, rather than looping. The right tool for "run once, inspect, repeat" local testing, rather than tuning the long-lived loop's interval. Checkpoint: the console log shows `processed N posts` and (once there's enough of a backlog) `refreshed rankings for N posts` with no errors; in Studio, `processed_posts` gains rows with `rank_score` set, `quality_method` `NULL` (expected without R2 — see step 3). Run `--once` a few more times (ingestion keeps accumulating backlog in the background) if the first pass has nothing eligible yet — a single small batch often won't have enough volume for `refresh_rankings` to do anything interesting.
+This runs one full pass of everything `processing/`'s loop does — `run_cycle` itself (content/language/context filtering → political screening → quality screening, the hard-exclude gate whose surviving score becomes `base_score` → dedup → entity extraction → thumbnail resolution → a final per-post pass that computes bot score and `base_score`) followed by moderation recheck, reply/quote context resolution, and finally the ranking pass that actually sets `rank_score` — and exits, rather than looping. The right tool for "run once, inspect, repeat" local testing, rather than tuning the long-lived loop's interval. Checkpoint: the console log shows `processed N posts` and (once there's enough of a backlog) `refreshed rankings for N posts` with no errors; in Studio, `processed_posts` gains rows with `rank_score` set, `quality_method` `NULL` without local models, `tfidf_lr_v1` with them (see step 3). Run `--once` a few more times (ingestion keeps accumulating backlog in the background) if the first pass has nothing eligible yet — a single small batch often won't have enough volume for `refresh_rankings` to do anything interesting.
 
 `--once` deliberately does not start `processing/`'s status server, so it never touches port 8081. If you instead run the long-lived loop (`uv run python src/main.py`, no flag), it binds `PORT` — step 4's `processing/.env` sets that to `8081`; without it the loop dies on `OSError: [Errno 48] Address already in use` because `ingestion/` already holds the `8080` default.
 

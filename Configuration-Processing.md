@@ -83,9 +83,17 @@ This check runs on its own throttle (`REDIS_GUARD_INTERVAL_SECONDS`, default 30s
 
 Cloudflare R2 credentials for the trained-model registry (political classifier, political-centroid signal, quality classifier), pointing at the `goodgorithm-models` bucket — a separate set from `R2_CORPUS_*`. Absence just means `political_model.py`/`political_centroid.py`/`quality_model.py` have no score to offer and fail open (no fallback for any of them) — it should never block the rest of the service from starting.
 
+### `LOCAL_MODELS_DIR` (optional, local dev only)
+
+A local directory laid out like the `goodgorithm-models` bucket, used instead of R2 — filled from the models' public GitHub Releases by `processing/scripts/fetch_local_models.py` (see [Local Development](Local-Development)). Mutually exclusive with the `R2_MODELS_*` set: setting it together with any `R2_MODELS_*` var makes `config.validate()` refuse to start the service. Never set in staging or production.
+
+### `GENSIM_DATA_DIR` (optional)
+
+Where gensim caches the political centroid's word embeddings (`glove-twitter-100`, ~390MB), downloaded at load time from gensim's own host rather than from the model source. Read by gensim itself once at import; unset falls back to `~/gensim-data`. Locally, point it inside the repo (the gitignored `models/gensim-data`).
+
 ### `POLITICAL_MODEL_VERSION` / `POLITICAL_CENTROID_MODEL_VERSION` / `QUALITY_MODEL_VERSION` (optional)
 
-Pins the exact model version to load instead of resolving R2's `latest.json` pointer — used for a controlled rollout or a rollback (see the `release-quality-classifier` skill). Unset resolves to whatever's currently marked latest. One per model: `political_model.py`'s classifier, `political_centroid.py`'s nearest-centroid signal (see [Political Content Detection](Political-Content-Detection)), and `quality_model.py`'s classifier (see [Quality Classifier](Quality-Classifier)).
+Pins the exact model version to load instead of resolving the model source's `latest.json` pointer — used for a controlled rollout or a rollback (see the `release-quality-classifier` skill). Unset resolves to whatever's currently marked latest. One per model: `political_model.py`'s classifier, `political_centroid.py`'s nearest-centroid signal (see [Political Content Detection](Political-Content-Detection)), and `quality_model.py`'s classifier (see [Quality Classifier](Quality-Classifier)).
 
 ## Text corpus export
 
