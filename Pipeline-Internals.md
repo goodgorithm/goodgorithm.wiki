@@ -43,7 +43,7 @@ The process entrypoint: parses CLI args (each backed by an env var default, docu
 
 ### Heartbeat placement
 
-`heartbeat.ping(config.HEARTBEAT_URL_PROCESSING)` is the last thing in the loop body, reached only if every stage above it completed without raising — deliberately outside any try/except. See `CLAUDE.md`'s Monitoring & observability section for why: an unhandled exception crashing the process before that line *is* the missed-ping signal the monitor needs to see.
+`heartbeat.ping(config.HEARTBEAT_URL_PROCESSING, failed=bool(degradation.snapshot()))` is the last thing in the loop body, reached only if every stage above it completed without raising — deliberately outside any try/except. See `CLAUDE.md`'s Monitoring & observability section for why: an unhandled exception crashing the process before that line *is* the missed-ping signal the monitor needs to see.
 
 ## `config.py`
 
